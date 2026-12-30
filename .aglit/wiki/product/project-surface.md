@@ -61,13 +61,13 @@ Nothing is published. In the Production Console, people who can open that comput
 - **Reload** restarts the page.
 - **Open in a new tab** and **Copy link** use the address of the environment you are looking at. Anyone you send it to still needs their own access to that address.
 
-## Let an agent use a live localhost page
+## Let an agent use a live project page
 
 In a chat on the project's source computer, the owner can choose **Project → Agent control → Allow this view**. This lets the chat read the page and make changes, including clicks that submit forms. **Stop control**, switching away from the Project tab, reloading the pane or hiding the browser tab disconnects it. Actions already sent may still take effect.
 
 Agents with the standard system tool can use `p1_system` with `action: project_page`. Choose `operation: snapshot` to read text and controls, or `inspect`, `click` or `type` with a unique CSS selector. Typing replaces the field with `text`. Never enter secrets. For `evaluate`, supply JavaScript in `code`. The viewer reviews the code and chooses **Run once** for each request. JavaScript can access the project's data. Disconnecting does not undo code already run.
 
-This works inside the proxied localhost page only. It does not grant access to other tabs, the desktop or external HTTPS pages. The snapshot describes the page and is not a pixel capture.
+The localhost loader handles these commands directly. An HTTPS project can also opt in without proxying its traffic. The Console sends `aglit-project-probe` to the configured origin on load. Check the exact parent window and trusted Console origin, then reply `aglit-project-ready` on the supplied MessagePort. After viewer consent, handle `aglit-project-control` requests on fresh ports and return a JSON string. Allow only operations appropriate to that project. Frame navigation ends consent. The agent has no access to other tabs or the desktop. The snapshot describes the page and is not a pixel capture.
 
 ## Rules
 

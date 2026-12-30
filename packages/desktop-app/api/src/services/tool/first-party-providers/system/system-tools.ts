@@ -534,7 +534,7 @@ export class SystemToolsProvider {
               const directory = config && (config.workingDirectorySource === 'user' || config.syncedProject || config.reassignedProject)
                 ? config.workingDirectory || config.project : undefined;
               const local = typeof directory === 'string' && (await readProjectSurface(directory))?.local;
-              if (!local || local.employeeId !== employeeId) throw Error('Open this chat on the source computer of a localhost project.');
+              if (!local || local.employeeId !== employeeId) throw Error('Open this chat on the project’s source computer.');
               const answer = await requestProjectControl(employeeId, sessionId, local.id, args);
               const result = { action, answer };
               return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };

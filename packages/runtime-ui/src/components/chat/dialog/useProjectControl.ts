@@ -21,11 +21,32 @@ function send(target: Window, origin: string, command: Command) {
 }
 
 export function useProjectControl(frame: RefObject<HTMLIFrameElement | null>, local: ProjectSurface['local'],
-  session: string | undefined, pageKey: string) {
+  session: string | undefined, pageKey: string, hostedPage?: string) {
   const [grant, setGrant] = useState('');
   const [failed, setFailed] = useState(false);
   const [review, setReview] = useState<{ code: string; decide: (ok: boolean) => void }>();
-  const origin = localPageOrigin(local);
+  const [host, setHost] = useState('');
+  const hostedOrigin = local && hostedPage?.startsWith('https://') ? new URL(hostedPage).origin : null;
+  // Only a cooperating page on the configured origin can answer. A new document needs a fresh grant.
+  const [generation, setGeneration] = useState(0);
+  const loaded = () => {
+    setGrant('');
+    setHost('');
+    setGeneration(n => n + 1);
+  };
+  useEffect(() => {
+    const target = frame.current?.contentWindow;
+    if (!target || !hostedOrigin || !session || !generation) return;
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = ({ data }) => {
+      if (data === 'aglit-project-ready' && frame.current?.contentWindow === target) setHost(pageKey);
+      port1.close();
+    };
+    target.postMessage({ type: 'aglit-project-probe' }, hostedOrigin, [port2]);
+    const timeout = window.setTimeout(() => port1.close(), 4000);
+    return () => { clearTimeout(timeout); port1.close(); };
+  }, [frame, generation, hostedOrigin, pageKey, session]);
+  const origin = hostedPage ? (host === pageKey ? hostedOrigin : null) : localPageOrigin(local);
   const key = origin && session ? JSON.stringify([origin, session, pageKey]) : '';
   const enabled = Boolean(key && key === grant);
   const { id, deviceId, employeeId } = local ?? {};
@@ -82,7 +103,7 @@ export function useProjectControl(frame: RefObject<HTMLIFrameElement | null>, lo
       void exchange(undefined, true).catch(() => {});
     };
   }, [enabled, key, origin, session, id, deviceId, employeeId, frame]);
-  return { available: Boolean(key), enabled, failed, review, toggle: () => {
+  return { loaded, available: Boolean(key), enabled, failed, review, toggle: () => {
     setFailed(false);
     setGrant(enabled ? '' : key);
   } };

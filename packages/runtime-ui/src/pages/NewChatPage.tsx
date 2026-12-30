@@ -5521,6 +5521,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                     <ProjectSurfacePane
                       key={projectSurface.url}
                       surface={projectSurface}
+                      controlSession={rightChatPanelOpen && activeChatContext?.projectSurface
+                        ? activeChatSessionId ?? undefined : undefined}
                       view={projectSurfaceCovered ? 'device' : streamPaneView}
                       onViewChange={setStreamPaneView}
                       expanded={projectSurfaceExpanded}
