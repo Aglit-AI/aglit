@@ -3,6 +3,9 @@ import { useRef, useState } from 'react';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import { useToast } from '../../../hooks/useToast';
+import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
+import { deriveSessionActivityState, useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { getDeviceEmployeeEmployeeId, isDeviceOffline, mergeCanonicalDeviceOptions, toEmployeeNameFromDevice } from '../../aglit/RemoteEmployeeSelector.model';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
@@ -23,7 +26,11 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
   const { error: showError } = useToast();
 
   const openChatFor = async (employeeId?: string | null, deviceId?: string | null, name?: string,
-    source?: MiniChatDescriptor, workingDirectory?: string, model?: ChatModelPickerProps['value']
+    { source, model, onCreated }: {
+      source?: MiniChatDescriptor;
+      model?: ChatModelPickerProps['value'];
+      onCreated?: (chat: MiniChatDescriptor) => void;
+    } = {}
   ) => {
     const targetEmployeeId = employeeId?.trim();
     if (!targetEmployeeId || pending.current || !isFloatingChatViewport(window)) return;
@@ -38,7 +45,6 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
         userInitiated: true,
         autoApproveTools: false,
         focus: false,
-        ...(workingDirectory ? { workingDirectory } : {}),
       });
       const sessionId = result.sessionId?.trim();
       if (!result.success || !sessionId) throw new Error(result.error || 'Could not open a chat.');
@@ -52,7 +58,7 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
       const agent = useAgentStore.getState().agents.find(candidate => candidate.id === ownerId);
       const configuredExamples = normalizeExamplePhraseList(scopedContext?.resolvedAgentExamplePhrases ?? agent?.examplePhrases);
       if (ownerId !== targetEmployeeId) throw new Error('Could not open the selected employee’s chat.');
-      if (workingDirectory && model && (model.chatModel || model.chatEndpointId || model.reasoningEffort))
+      if (model && (model.chatModel || model.chatEndpointId || model.reasoningEffort))
         await saveChatModelSelection(ownerId, deviceId, sessionId, model);
       if (dock.accountScopeKey !== useWebChatDockStore.getState().accountScopeKey) return;
       const next: MiniChatDescriptor = {
@@ -69,7 +75,8 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
       // Check again after the request. The original may have been closed or used meanwhile.
       const original = source && useWebChatDockStore.getState().chats.find(chat => chat.sessionId === source.sessionId &&
         chat.employeeId === source.employeeId && chat.deviceId === source.deviceId);
-      if (source && (!original || (workingDirectory && !original.isNewWindow))) return;
+      if (source && !original) return;
+      if (onCreated) { onCreated(next); return; }
       if (original?.isNewWindow) dock.replaceChat(original, next);
       else dock.openChat(next, { highlight: true });
     } catch (error) {
@@ -83,15 +90,38 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
   return { openChat: () => openChatFor(employeeId, deviceId), openChatFor, busy };
 }
 
+// Read the latest presence and run snapshot synchronously. No per-device probes
+// on the click path. Never carry a local project directory to a different Mac.
+function pickOnlineEmployee(deviceId?: string | null) {
+  const devices = mergeCanonicalDeviceOptions(useRemoteBootstrapStore.getState().remoteHeaderDevices);
+  const current = devices.find(device => device.deviceId === deviceId);
+  if (!current) return;
+  const runs = Object.values(useSessionStreamingStore.getState().activeSessions)
+    .filter(session => deriveSessionActivityState(session).isRunActive);
+  const candidates = devices.flatMap(device => {
+    if (device.employeeTeam?.id !== current.employeeTeam?.id || device.teamId !== current.teamId || device.organizationId !== current.organizationId ||
+        device.companyId !== current.companyId || device.scopeId !== current.scopeId ||
+        device.isDemoComputer || device.accountSignedOutAt || isDeviceOffline(device)) return [];
+    const employeeId = device.employeeId?.trim() || getDeviceEmployeeEmployeeId(device);
+    if (!employeeId) return [];
+    const load = runs.filter(run => run.deviceId ? run.deviceId === device.deviceId : run.employeeId === employeeId).length;
+    return [{ device, employeeId, load }];
+  });
+  return candidates.sort((a,b) => a.load - b.load ||
+    Number(b.device.deviceId === deviceId) - Number(a.device.deviceId === deviceId))[0];
+}
+
 export function useNewChatAction(
   employeeId: string | null | undefined,
   deviceId: string | null | undefined,
   openPage: () => void
 ) {
-  const { openChat } = useOpenWindowedChat(employeeId, deviceId);
+  const { openChatFor } = useOpenWindowedChat(employeeId, deviceId);
   return () => {
     if (typeof window !== 'undefined' && isFloatingChatViewport(window) && employeeId?.trim()) {
-      void openChat();
+      const target = pickOnlineEmployee(deviceId);
+      if (target) void openChatFor(target.employeeId, target.device.deviceId, toEmployeeNameFromDevice(target.device));
+      else void openChatFor(employeeId, deviceId);
     } else {
       openPage();
     }

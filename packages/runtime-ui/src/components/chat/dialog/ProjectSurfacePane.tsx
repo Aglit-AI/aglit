@@ -118,16 +118,12 @@ export function ProjectSurfacePane({ surface, controlSession, view, onViewChange
   }, [isExpanded, onExpandedChange]);
 
   return <>
-    {/* Everything starts at the left: the hosts keep their own buttons at the top right.
-        Literal colors, because the bar stays dark while the theme remaps black and white. */}
-    <div ref={bar} className={`relative z-40 flex min-h-12 shrink-0 items-center gap-1.5 px-2 ${floating && !showProject ? '' : 'border-b border-[#ffffff]/10 bg-[#171717]'} ${
-      // On phones the floating switch sits at the right, clear of the stream's buttons. Keep it there in both views.
-      floating ? '[html[data-aglit-mobile-layout=true]_&]:flex-row-reverse' : ''}`}
+    <div ref={bar} className={`relative z-40 flex min-h-12 shrink-0 flex-wrap items-center gap-1.5 border-b border-[#ffffff]/10 bg-[#171717] px-2 ${floating ? 'justify-end' : ''}`}
       style={{ paddingTop: 'max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px))' }}>
       {onBack && <button type="button" className={barButton} onClick={onBack} aria-label="Back" title="Back">
         <ChevronLeft size={20} aria-hidden="true" />
       </button>}
-      <div role="group" aria-label="Show" className={`pointer-events-auto flex shrink-0 rounded-lg p-0.5 ${showProject ? 'bg-[#ffffff]/[0.07]' : 'bg-[#171717]/80'}`}>
+      {!floating && <div role="group" aria-label="Show" className={`pointer-events-auto flex shrink-0 rounded-lg p-0.5 ${showProject ? 'bg-[#ffffff]/[0.07]' : 'bg-[#171717]/80'}`}>
         {([['project', 'Project', Shapes], ['device', 'Device', Monitor]] as const).map(([id, label, Icon]) =>
           <button key={id} type="button" aria-pressed={view === id} aria-label={label} title={label} onClick={() => {
             onViewChange(id);
@@ -139,7 +135,7 @@ export function ProjectSurfacePane({ surface, controlSession, view, onViewChange
             {/* A phone has no room for these words beside the environment menu. */}
             <span className={environments.length > 1 ? '[html[data-aglit-mobile-layout=true]_&]:hidden' : undefined}>{label}</span>
           </button>)}
-      </div>
+      </div>}
       {showProject && <>
         {control.available && <button type="button" aria-pressed={control.enabled}
           className={`pointer-events-auto shrink-0 rounded-lg px-2 py-2 text-xs font-medium ${control.enabled ? 'bg-amber-300 text-black' : 'bg-white/10 text-white'}`}
@@ -160,7 +156,7 @@ export function ProjectSurfacePane({ surface, controlSession, view, onViewChange
           <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-2 text-[#a3a3a3]" />
         </div>}
         <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-[#ffffff]/15 [html[data-aglit-mobile-layout=true]_&]:hidden" />
-        {(onExpandedChange || document.fullscreenEnabled) && <button type="button" className={barButton} onClick={() => setExpanded(!isExpanded)}
+        {(onExpandedChange || document.fullscreenEnabled) && <button type="button" className={`${barButton} ${floating ? 'order-last' : ''}`} onClick={() => setExpanded(!isExpanded)}
           aria-label={isExpanded ? 'Exit full screen' : 'Enter full screen'} title={isExpanded ? 'Exit full screen' : 'Enter full screen'}>
           {isExpanded ? <Minimize size={16} aria-hidden="true" /> : <Maximize size={16} aria-hidden="true" />}
         </button>}

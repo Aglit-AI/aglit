@@ -1,6 +1,6 @@
-import { type KeyboardEvent } from 'react';
+import { type ReactNode, type KeyboardEvent } from 'react';
 
-import { ChevronLeft, Maximize2, Minimize2, X } from 'lucide-react';
+import { ChevronLeft, Settings, Maximize2, Minimize2, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { formatTaskConversationTitle } from '../../../utils/conversationDisplayTitle';
@@ -21,6 +21,9 @@ export type MiniChatAttention = 'approval' | 'input' | 'reply' | null;
 
 type CompactChatHeaderProps = {
   chat: MiniChatDescriptor;
+  onNewRecipient?: (next: MiniChatDescriptor) => void;
+  settingsId?: string | null;
+  employeeControl?: ReactNode;
   defaultStarred?: boolean;
   density?: CompactChatHeaderDensity;
   attention?: MiniChatAttention;
@@ -37,6 +40,9 @@ type CompactChatHeaderProps = {
 export function CompactChatHeader({
   chat,
   defaultStarred,
+  onNewRecipient,
+  settingsId,
+  employeeControl,
   density = 'default',
   attention = null,
   loadTaskMetadata = true,
@@ -79,7 +85,7 @@ export function CompactChatHeader({
       : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-neutral-900/20'
   }`;
   const iconClassName = isMini ? 'h-3.5 w-3.5' : 'h-4 w-4';
-  const canChooseEmployee = isMini && !ticketLabel && !chat.taskId && !chat.hasExplicitTitle &&
+  const canChooseEmployee = (isMini || Boolean(onNewRecipient)) && !ticketLabel && !chat.taskId && !chat.hasExplicitTitle &&
     (chat.isNewWindow || title === employeeName);
   const showDetailsHeader = !isMinimizedBar && !showAttention;
 
@@ -134,9 +140,9 @@ export function CompactChatHeader({
                 <HoverScrollTitle>{title}</HoverScrollTitle>
               </span>
             ) : canChooseEmployee ? (
-              <ChatEmployeePicker chat={chat} name={employeeName || 'Choose employee'} onSettings={() => openSettings(chat.sessionId)} />
+              <ChatEmployeePicker onCreated={onNewRecipient} chat={chat} name={employeeName || 'Choose employee'} onSettings={settingsId ? undefined : () => openSettings(chat.sessionId, 'settings')} />
             ) : (
-              <button type="button" disabled={!chat.sessionId} onClick={() => openSettings(chat.sessionId)}
+              <button type="button" disabled={!chat.sessionId} onClick={() => openSettings(chat.sessionId, 'settings')}
                 title="Chat settings"
                 className={`aglit-chat-header-title-button flex max-w-full min-w-0 items-center gap-1.5 rounded-md text-left font-semibold ${showDarkAttention ? 'text-white' : 'text-neutral-950'} ${isMini ? 'text-sm leading-tight' : 'text-sm'}`}>
                 {ticketLabel && showDetailsHeader ? (
@@ -173,6 +179,13 @@ export function CompactChatHeader({
       {attention && attention !== 'reply' ? (
         <ChatStatusBadge status={attention} inverted={showDarkAttention} />
       ) : null}
+      {employeeControl}
+      {settingsId && !isMinimizedBar && (
+        <button type="button" title="Chat settings" aria-label="Chat settings"
+          className={buttonClassName} onClick={() => openSettings(settingsId, 'settings')}>
+          <Settings className={iconClassName} aria-hidden="true" />
+        </button>
+      )}
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
       <div className={isMini ? 'aglit-mini-chat-controls' : 'contents'}>
       {!isMinimizedBar && chat.sessionId ? (

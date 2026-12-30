@@ -195,7 +195,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     const wasOpen = previousIsOpenRef.current;
     if (!wasOpen && isOpen) {
       closeReasonRef.current = 'unknown';
-      onTabChange('details');
       trackSettingsEvent('chat_settings_dialog_opened');
     } else if (wasOpen && !isOpen) {
       trackSettingsEvent('chat_settings_dialog_closed', {
@@ -204,7 +203,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
       closeReasonRef.current = 'unknown';
     }
     previousIsOpenRef.current = isOpen;
-  }, [isOpen, onTabChange, trackSettingsEvent]);
+  }, [isOpen, trackSettingsEvent]);
 
   // Handle dialog close with optional resource cleanup
   const handleDialogClose = useCallback(
@@ -238,7 +237,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     [activeTab, onTabChange, trackSettingsEvent]
   );
 
-  // Reassigning lives in the chat input's employee selector; delete lives in Settings.
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
     { id: 'details', label: 'Name' },
     { id: 'settings', label: 'Settings' },

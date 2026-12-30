@@ -19,7 +19,6 @@ import { ProjectConfirmationPrompt } from './ProjectConfirmation';
 import { ProjectRemoval } from './ProjectRemoval';
 import { projectName } from './projectDirectory';
 import { rememberProjectsHost } from '../../../utils/appNavigation';
-import { ChatWorkspaceControls } from './ChatWorkspaceControls';
 
 type Props = {
   employeeId: string | null;
@@ -143,11 +142,6 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       <div className="flex shrink-0 items-center gap-2 px-4 py-3 sm:px-6" role="group" aria-label="Project context">
         <div className="min-w-0"><ProjectPickerButton path={path} label={projectLabel} disabled={!employeeId} open={projectPicker === 'select'} onClick={() => setProjectPicker('select')} /></div>
         <button type="button" className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]" onClick={() => setProjectPicker('add')}><Plus size={15} aria-hidden="true" />Add project</button>
-        {path ? (
-          <div className="ml-auto">
-            <ChatWorkspaceControls />
-          </div>
-        ) : null}
       </div>
       <div className="flex min-h-0 flex-1 flex-col px-4 sm:px-6">
         <DialogTabs label="Project views" value={projectView} scrollPanel

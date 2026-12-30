@@ -4,7 +4,6 @@ import { RemoteConnectionFailureDetails } from '../components/RemoteConnectionFa
 import { SecureImage } from '../components/shared/SecureMedia';
 import { isSessionProofImagePath } from '../utils/sessionAssetPath';
 import { p1_chatTools } from '../generated/tool-client';
-import { useNativeWorkspaceStore } from '../stores/nativeWorkspaceStore';
 import { EXPAND_DEVICE_DESKTOP_EVENT, readDeviceViewLaunchIntent, updateDeviceViewFullscreen } from '@/utils/deviceViewLaunchIntent';
 import { classifyDesktopStreamStartFailure, desktopStreamStartFailureReason, type DesktopStreamStartFailure } from '@/utils/desktopStreamStartFailure';
 import { reportLoadFailure, type FailureIds } from '@/utils/failureLog';
@@ -34,8 +33,12 @@ import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow
 import { StreamToolbarContext } from '@/components/chat/live-stream/useViewerBarSpace';
 import { AssignedDeviceSelectorHostContext } from '@/components/chat/live-stream/AssignedDeviceSelectorHostContext';
 import { ComposerDeviceSelector } from '@/components/chat/live-stream/ComposerDeviceSelector';
-import { useNewChatAction } from '../components/chat/new-chat/WindowedChatButton';
-import { StreamChatWorkspaceActions } from '@/components/chat/new-chat/StreamChatWorkspaceActions';
+import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
+import { expandMiniChat } from '../components/chat/multi-chat/miniChatNavigation';
+import { useOpenWindowedChat, useNewChatAction } from '../components/chat/new-chat/WindowedChatButton';
+import { WorkspaceTabs } from '@/components/chat/new-chat/WorkspaceTabs';
+import { getDeviceEmployeeEmployeeId, toEmployeeNameFromDevice } from '@/components/aglit/RemoteEmployeeSelector.model';
+import { isVisibleRegisteredProject } from '@/components/chat/new-chat/projectDirectory';
 import { useDesktopSourceDevice } from '@/components/chat/live-stream/useDesktopSourceDevice';
 import { isLocalDesktop } from '@/components/chat/live-stream/desktopVideoDemand';
 import { ChatSurfaceVisibleContext, VmDisplayVisibilityContext } from '@/components/chat/live-stream/VmDisplayVisibilityContext';
@@ -102,7 +105,6 @@ import { CHAT_COMPANION_PAGE_LABELS, useChatCompanionPageStore } from '@/stores/
 
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
-import { buildTitleFromMessage } from '../utils/conversationDisplayTitle';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
@@ -114,8 +116,7 @@ import {
 } from '../components/chat/live-stream/registeredDeviceStreamNavigation';
 import type { ChatDialogProps } from '../components/chat/dialog/types';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
-import { ChatModelPicker, saveChatModelSelection } from '../components/chat/shared/ChatModelPicker';
-import type { ProviderModelSettings, RuntimeApi } from '@aglit-ai/types';
+import type { RuntimeApi } from '@aglit-ai/types';
 import { MovableNewChatGroup } from '../components/chat/new-chat/MovableNewChatGroup';
 import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCard';
 import type { StartReviewChat } from '../components/chat/new-chat/ReviewChatProgress';
@@ -137,7 +138,7 @@ import {
 } from '../components/chat/new-chat/newChatUtils';
 import { applyConfirmedTodoCancellation, cancelSessionTodo } from '../components/chat/dialog/useChatTodo';
 import { isFloatingChatViewport, isMobileLayoutViewport } from '../constants/responsiveLayout';
-import { useExpandedChatDockInset } from '../components/chat/multi-chat/useExpandedChatDockInset';
+import { useNativeWorkspaceEmployees } from '../hooks/useNativeWorkspaceEmployees';
 import {
   p1_livestreamTools,
 
@@ -1184,7 +1185,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     []
   );
   const nativeAgent = React.useContext(NativeRuntimeAgentContext);
-  const nativePeer = useNativeWorkspaceStore(state => state.selected);
+  const workspace = useNativeWorkspaceEmployees();
+  const nativePeer = workspace.peer;
   const agents = useAgentStore(state => state.agents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const isDemoComputer = useProviderSettingsStore(state => state.isDemoComputer);
@@ -2569,10 +2571,13 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     setFullscreenLiveStreamId(fullscreen ? target.stream.streamId : null);
     setVmDisplayVisible?.(true);
   }, [isCompactStreamViewport, setVmDisplayVisible]);
+  React.useLayoutEffect(() => {
+    setDesktopStageTarget(null);
+  }, [submissionAccount, selectedLiveStreamDeviceId, stableSessionLaunchEmployeeId]);
   const streamTileOpenRequest = React.useRef(0);
   React.useEffect(() => {
     setStreamAudit(null);
-    setDesktopStageTarget(null);
+    // An explicit desktop tab survives chat session changes on this device.
     return () => { streamTileOpenRequest.current += 1; };
   }, [selectedLiveStreamDeviceId, stableSessionLaunchEmployeeId, streamSessionId]);
   const handleSelectLiveStreamTile = React.useCallback(
@@ -2917,7 +2922,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       const navigationDeviceId = options?.deviceId || effectiveRemoteDeviceId || taskRouteDeviceId || null;
       if (trimmedSessionId) {
         if (shouldUseRemoteRoute && navigationDeviceId) {
-          if (isMobileEmbeddedNewChat && mode === 'text') {
+          if ((isMobileEmbeddedNewChat || options?.fullScreen) && mode === 'text') {
             // The mobile chat has its own desktop button. Copying and serializing
             // the stream on every text launch blocks the first transcript frame.
             if (readPreferredRemoteChatSurface(trimmedSessionId) === 'desktop') {
@@ -2982,10 +2987,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       setCurrentView,
     ]
   );
-  const shouldOpenNewChatAsMiniChat = React.useCallback(
-    (): boolean => typeof window !== 'undefined' && isFloatingChatViewport(window),
-    []
-  );
   const resolveLaunchedAgentName = React.useCallback(
     (launchEmployeeId: string): string => {
       const normalizedEmployeeId = launchEmployeeId.trim();
@@ -2999,72 +3000,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       );
     },
     [employeeId, agents, selectedEmployeeDisplayName, availableEmployees]
-  );
-  const resolveLaunchedAgentExamplePhrases = React.useCallback(
-    (launchEmployeeId: string): ExamplePhraseWithTags[] => {
-      const normalizedEmployeeId = launchEmployeeId.trim();
-      const resolvedAgent =
-        availableEmployees.find(candidate => candidate.id === normalizedEmployeeId) ??
-        agents.find(candidate => candidate.id === normalizedEmployeeId);
-      return normalizeExamplePhraseList(resolvedAgent?.examplePhrases);
-    },
-    [agents, availableEmployees]
-  );
-  const openLaunchedTextChat = React.useCallback(
-    (sessionId: string, launchEmployeeId: string, initialMessage: string) => {
-      const trimmedSessionId = sessionId.trim();
-      const trimmedEmployeeId = launchEmployeeId.trim() || employeeId;
-      if (!trimmedSessionId) {
-        return;
-      }
-      if (shouldOpenNewChatAsMiniChat()) {
-        const launchStore = useRemoteNewChatLaunchStore.getState();
-        if (!launchStore.peekLaunch(trimmedSessionId)) {
-          // The runtime can briefly return 404 while a newly initialized session becomes
-          // readable. Keep an explicit launch marker until authoritative hydration succeeds
-          // so stale-shell cleanup cannot dismiss the new mini chat during that handoff.
-          launchStore.setPendingLaunch({
-            sessionId: trimmedSessionId,
-            employeeId: trimmedEmployeeId,
-            deviceId: effectiveRemoteDeviceId,
-            accountScopeKey: useWebChatDockStore.getState().accountScopeKey,
-            message: '',
-            attachments: null,
-            clientMessageId: null,
-            dispatchState: 'dispatching',
-            createdAt: Date.now(),
-          });
-        }
-        openMiniChat({
-          sessionId: trimmedSessionId,
-          employeeId: trimmedEmployeeId,
-          title: buildTitleFromMessage(initialMessage),
-          hasExplicitTitle: false,
-          participants: [{ id: trimmedEmployeeId, name: resolveLaunchedAgentName(trimmedEmployeeId) }],
-          examplePhrases: resolveLaunchedAgentExamplePhrases(trimmedEmployeeId),
-          deviceId: effectiveRemoteDeviceId,
-          returnView: 'new-chat',
-        });
-        return;
-      }
-      // Small remote viewports use the concrete session route so RemoteChatPage
-      // owns hydration and the full-screen presentation. Wide viewports are
-      // handled by the dock above, which hydrates the same canonical session
-      // without replacing the new-chat page.
-      openChatViewForSession(trimmedSessionId, {
-        mode: 'text',
-        employeeId: trimmedEmployeeId,
-      });
-    },
-    [
-      employeeId,
-      effectiveRemoteDeviceId,
-      openChatViewForSession,
-      openMiniChat,
-      resolveLaunchedAgentName,
-      resolveLaunchedAgentExamplePhrases,
-      shouldOpenNewChatAsMiniChat,
-    ]
   );
   const handleRecentConversationClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
@@ -4189,20 +4124,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     void refreshQueuedMessages(todoSessionId);
   }, [refreshQueuedMessages, todoSessionId]);
 
-  const draftModelEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId || primaryAssistantId;
-  const draftModelEpoch = useRemoteScopeStore(state => state.cacheEpoch);
-  const draftModelScope = JSON.stringify([selectedEmployee.id, effectiveRemoteDeviceId, draftModelEmployeeId, draftModelEpoch]);
-  const draftModelAccount = useRemoteScopeStore(state => state.authReady ? state.activeContext?.authenticatedEmail : undefined);
-  const draftModelStorageKey = draftModelAccount && draftModelEmployeeId
-    ? `aglit.chat-model-selection.v1:${JSON.stringify([draftModelAccount, selectedEmployee.id, effectiveRemoteDeviceId, draftModelEmployeeId])}` : null;
-  const savedDraftModel = React.useMemo((): ProviderModelSettings | undefined => {
-    if (!draftModelStorageKey) return undefined;
-    try { return JSON.parse(window.localStorage.getItem(draftModelStorageKey) ?? 'null') ?? undefined; }
-    catch { return undefined; }
-  }, [draftModelStorageKey]);
-  const [draftModel, setDraftModel] = React.useState<{ scope: string; storageKey: string | null; selection: ProviderModelSettings }>();
-  const draftModelSelection = draftModel?.scope === draftModelScope && draftModel.storageKey === draftModelStorageKey
-    ? draftModel.selection : savedDraftModel;
+
   const openProjectOncallChat = async (path: string) => {
     if (!isProjectsSurface || !projectEmployeeId || !registeredProjectId || path !== selectedProjectDirectory ||
       (isRemoteScopedRoute && (!remoteScopeAuthReady || !projectDeviceId || projectDeviceId !== remoteScopeDeviceId))) {
@@ -4333,16 +4255,15 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           deviceId: effectiveRemoteDeviceId ?? null,
           authEpoch: useRemoteScopeStore.getState().cacheEpoch,
         };
-        const submissionWindowed = shouldOpenNewChatAsMiniChat();
         const submittedPreview: SubmissionPreview = {
           message: effectiveDraft.trim(),
-          windowed: submissionWindowed,
+          windowed: false,
           agentName: agentDisplayName,
           attachmentNames: pendingAttachments.map(
             attachment => attachment.name || attachment.file.name
           ),
           // The composer revokes its own preview URLs when it clears; the timeline keeps these.
-          attachments: submissionWindowed ? undefined : buildSubmissionPreviewAttachments(pendingAttachments),
+          attachments: buildSubmissionPreviewAttachments(pendingAttachments),
         };
         if (!beginSubmission(submittedPreview)) {
           revokeSubmissionPreviewAttachments(submittedPreview);
@@ -4378,12 +4299,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             primaryAssistantId;
           if (!launchEmployeeId || (launchEmployeeId === ROOT_EMPLOYEE_ID && !endpointRootAssistantReady)) {
             throw new Error('The workspace assistant is still loading. Please try again.');
-          }
-          if (draftModelSelection?.chatModel || draftModelSelection?.reasoningEffort) {
-            if (launchEmployeeId !== draftModelEmployeeId || useRemoteScopeStore.getState().cacheEpoch !== draftModelEpoch) {
-              throw new Error('The chat target changed. Review the selected model and try again.');
-            }
-            await saveChatModelSelection(launchEmployeeId, effectiveRemoteDeviceId, resolvedSessionId, draftModelSelection);
           }
           console.log('[NewChatPage] handleSubmit:createSession:done', {
             resolvedSessionId,
@@ -4425,7 +4340,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             { ...submissionScope, sessionId: resolvedSessionId, employeeId: launchEmployeeId },
             { ...submittedPreview, windowed: undefined }
           );
-          openLaunchedTextChat(resolvedSessionId, launchEmployeeId, trimmedDraft);
+          openChatViewForSession(resolvedSessionId, {
+            mode: 'text', employeeId: launchEmployeeId, fullScreen: true,
+          });
           hideSubmission();
           await dispatch;
           console.log('[NewChatPage] handleSubmit:navigate', {
@@ -4479,16 +4396,12 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       clearSubmissionHandoff,
       selectedEmployee.id,
       effectiveRemoteDeviceId,
-      shouldOpenNewChatAsMiniChat,
-        endpointRootAssistantReady,
+      endpointRootAssistantReady,
 
       sessionLaunchEmployeeId,
       installedLaunchEmployeeId,
       draft,
       handleDraftChange,
-      draftModelSelection,
-      draftModelEmployeeId,
-      draftModelEpoch,
       buildAttachmentPayloadFromPending,
       createSession,
       selectedProjectDirectory,
@@ -4496,7 +4409,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       ensureDraftSession,
       getCreatedSessionEmployeeId,
       employeeId,
-      openLaunchedTextChat,
+      openChatViewForSession,
       resolveLaunchedAgentName,
 
       composerAttachmentKey,
@@ -5044,60 +4957,41 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const rightChatPanelOpen = Boolean(
     activeChatSessionId || chatPanelPending
   );
-  // An open chat shows its own project's page. Until its context arrives, keep the selected one running.
+  // The session can control only its own project. It never chooses the workspace tab.
   const activeChatContext = useSessionConversationStore(state => activeChatSessionId
     ? (effectiveRemoteDeviceId
         ? selectEmployeeConversation(state.conversations, activeChatSessionId, { deviceId: effectiveRemoteDeviceId })
         : state.getConversation(activeChatSessionId))?.sessionContext
     : undefined);
-  // The employee-scoped project catalog clears while switching computers. Keep
-  // the existing frame until the opened chat supplies its own project binding.
-  const lastProject = React.useRef<{ account: typeof submissionAccount; folder?: string; surface: typeof selectedProjectSurface } | null>(null);
-  const previousSurface = lastProject.current?.account === submissionAccount ? lastProject.current?.surface : null;
-  // Collapsing a chat can restore a different employee scope. Keep the same
-  // frame until that scope resolves, including when the answer is no project.
-  const composerSurface = selectedProjectSurface ?? (restoringProject ? previousSurface : null);
-  const folder = activeChatContext?.projectFolderName;
-  const selectedFolder = selectedProjectDirectory?.split(/[\\/]/).filter(Boolean).pop() ?? projectDirectoryLabel;
-  const resolvedSurface = activeChatContext?.projectSurface !== undefined
-    ? activeChatContext.projectSurface
-    : folder !== undefined
-      ? previousSurface && folder && folder === lastProject.current?.folder ? previousSurface
-        : folder && folder === selectedFolder ? selectedProjectSurface : null
-    : activeChatSessionId && previousSurface ? previousSurface : composerSurface;
-  const projectSurface = embeddableSurface(resolvedSurface);
-  // A chat can report no page (including a timed-out project read). Keep
-  // the pre-existing document offscreen without binding it to that chat.
-  const mountedSurface = projectSurface ?? (activeChatSessionId ? previousSurface : null);
+  const displayScope = JSON.stringify([submissionAccount, selectedEmployee.teamId]);
+  const [display, setDisplay] = React.useState<{ scope: string; id: string } | null>(null);
+  const displayId = display?.scope === displayScope ? display.id : undefined;
+  const lastProject = React.useRef<{ scope: string; surface: typeof selectedProjectSurface } | null>(null);
+  const previousSurface = lastProject.current?.scope === displayScope ? lastProject.current.surface : null;
+  const resolvedSurface = (activeChatSessionId ? previousSurface : null) ??
+    selectedProjectSurface ?? (restoringProject ? previousSurface : null);
+  const webviews = (projectCatalog ?? []).filter(project =>
+    project.enabled && isVisibleRegisteredProject(project) && (!project.requires_mount || project.mountedPath) && embeddableSurface(project.surface)
+  );
+  // Only the conversation's own page can receive its control session.
+  const currentSurface = embeddableSurface(resolvedSurface);
+  const matching = currentSurface && webviews.find(project =>
+    embeddableSurface(project.surface)?.url === currentSurface.url &&
+    (activeChatSessionId || registeredProjectId === project.id)
+  );
+  const preview = webviews.find(project => project.id === displayId && project !== matching);
+  const projectSurface = embeddableSurface(preview?.surface ?? resolvedSurface);
+  const mountedSurface = projectSurface;
   React.useLayoutEffect(() => {
-    if (!projectSurface && mountedSurface) return;
-    lastProject.current = {
-      account: submissionAccount, surface: projectSurface,
-      folder: folder ?? (projectSurface && projectSurface === previousSurface ? lastProject.current?.folder : selectedFolder),
-    };
-  }, [submissionAccount, projectSurface, mountedSurface, folder, previousSurface, selectedFolder]);
-  const [streamPaneView, setStreamPaneView] = useStreamPaneView(projectSurface);
+    lastProject.current = { scope: displayScope, surface: projectSurface };
+  }, [displayScope, projectSurface]);
+  const [savedView, setStreamPaneView] = useStreamPaneView(projectSurface);
+  const projectChosen = displayId === 'current' || preview || (matching && matching.id === displayId);
+  const streamPaneView = displayId === 'desktop' ? 'device' : projectChosen ? 'project' : savedView;
+  const expandedDockChat = useWebChatDockStore(state => Boolean(activeChatIdentityKey &&
+    state.chats.some(chat => miniChatIdentityKey(chat) === activeChatIdentityKey)));
   const showConversationTextOnly = conversationPrefersTextOnly &&
-    (isCompactStreamViewport || !projectSurface || streamPaneView !== 'project');
-  // A chat expanded beside the stream is the focus: windowed chats move left of it.
-  useExpandedChatDockInset(
-    chatDrawerElementRef,
-    isChatPageActive &&
-      rightChatPanelOpen &&
-      !showConversationTextOnly &&
-      !fullscreenLiveStreamId &&
-      !isMobileEmbeddedNewChat
-  );
-  // A chat expanded beside the stream is the focus: windowed chats move left of it.
-  useExpandedChatDockInset(
-    chatDrawerElementRef,
-    isChatPageActive &&
-      rightChatPanelOpen &&
-      !showConversationTextOnly &&
-      !(pendingSubmission && !pendingSubmission.windowed) &&
-      !fullscreenLiveStreamId &&
-      !isMobileEmbeddedNewChat
-  );
+    (isCompactStreamViewport || isAuditChatRoute);
   // Hidden, not closed: the page keeps its state while another view covers the stage.
   const projectSurfaceCovered = showConversationTextOnly || companionPaneVisible || Boolean(fullscreenLiveStreamId || avatarMonitorTarget) ||
     employeeConnectionPending && Boolean(pairingRequired || remoteBootstrapError);
@@ -5117,15 +5011,28 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const windowedChatsPresent = useWebChatDockStore(state => state.chats.length > 0);
   // Collapsed (minimized) windowed chats leave the stream free, so only expanded ones count.
   const windowedChatsOpen = useWebChatDockStore(state => state.chats.some(chat => !chat.minimized));
+  const showTabs = !isProjectsPage && !isRemoteLaunchedDesktopView && !projectSurfaceCovered && !projectSurfaceExpanded;
+  const chatTarget = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
   const showNewChatComposer =
+    !projectSurfaceExpanded &&
     !isRemoteLaunchedDesktopView &&
     !fullscreenLiveStreamId &&
     // An expanded chat replaces the composer.
     !rightChatPanelOpen;
+  const emptyPanel = !isCompactStreamViewport && showTabs && showNewChatComposer &&
+    !draft && !pendingAttachments.length && !pairingRequired && !shouldShowEmployeeLoading && Boolean(chatTarget);
+  const panelVisible = rightChatPanelOpen || emptyPanel;
+  const splitPanel = emptyPanel || (rightChatPanelOpen && !isCompactStreamViewport && !showConversationTextOnly);
+  React.useLayoutEffect(() => {
+    if (!splitPanel || !isChatPageActive) return;
+    const root = document.documentElement;
+    root.style.setProperty('--aglit-chat-panel-inset', `${chatPanelWidth + 14}px`);
+    return () => { root.style.removeProperty('--aglit-chat-panel-inset'); };
+  }, [splitPanel, isChatPageActive, chatPanelWidth]);
   // Shown over any visible stream on the desktop layout, with or without a chat expanded.
   // Not in full screen: there the dock holds the desktop actions.
-  const showStreamChatWorkspaceActions =
-    hasVisibleStreamSurface && !fullscreenLiveStreamId && !isRemoteLaunchedDesktopView;
+  const showStreamToolbar =
+    hasVisibleStreamSurface && !isCompactStreamViewport && !fullscreenLiveStreamId && !isRemoteLaunchedDesktopView;
   React.useEffect(() => {
     if (!activeChatSessionId || routeView !== 'chat' || isMobileEmbeddedNewChat) return;
     const frame = window.requestAnimationFrame(() => {
@@ -5135,7 +5042,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   }, [activeChatSessionId, routeView, isMobileEmbeddedNewChat]);
   const handleChatPanelResizePointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
-      if (typeof window === 'undefined' || !rightChatPanelOpen) return;
+      if (typeof window === 'undefined' || !splitPanel) return;
       const frameElement = event.currentTarget.closest('.aglit-new-chat-desktop-frame');
       if (!(frameElement instanceof HTMLElement)) return;
 
@@ -5172,7 +5079,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       window.addEventListener('pointerup', handlePointerUp, { once: true });
       window.addEventListener('pointercancel', handlePointerUp, { once: true });
     },
-    [rightChatPanelOpen]
+    [splitPanel]
   );
   const closeActiveChatPanel = React.useCallback(() => {
     if (activeRouteSessionId && liveStreams.length > 0) {
@@ -5249,8 +5156,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       setCurrentView,
     ]
   );
+  const { openChatFor, busy: creatingChat } = useOpenWindowedChat();
   const handleNewChat = useNewChatAction(
-    installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId,
+    chatTarget,
     effectiveRemoteDeviceId,
     handleOpenNewChatPage
   );
@@ -5321,6 +5229,101 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   };
 
 
+  const projectControls = (
+    <NewChatProjectCard
+      employeeSelector={projectEmployeeSelector}
+      catalog={projectCatalog}
+      deviceSelectorHostRef={setDeviceSelectorHost}
+      // Phone peers come from the workspace roster rather than desktop inventory.
+      deviceSelector={!localPhone && (!showVmStreamStage || !participantPrimaryStream) &&
+        (useLocalDesktopTransport || runtimeDeviceId) ? (
+        <ComposerDeviceSelector employeeId={projectEmployeeId || activeChatEmployeeId} deviceId={runtimeDeviceId}
+          localTransport={useLocalDesktopTransport} onSelect={chatDesktopParticipants.setSelectedId} />
+      ) : undefined}
+      key={projectScopeKey}
+      employeeId={localPhone ? projectEmployeeId ?? '' : requestedProjectEmployeeId}
+      deviceId={effectiveRemoteDeviceId ?? undefined}
+      teamId={selectedEmployee.teamId || undefined}
+      teamName={selectedEmployee.label}
+      value={selectedProjectDirectory}
+      projectLabel={projectDirectoryLabel}
+      projects={registeredProjects}
+      preferenceError={projectPreferenceError}
+      disabled={launchingText || launchingVoice || initializingSession}
+      onSelect={(path, project) => {
+        setDisplay({ scope: displayScope, id: 'current' });
+        selectProjectDirectory(path, project);
+      }}
+      onOpenChange={setProjectPickerOpen}
+    />
+  );
+  const desktopTabs = workspace.computers.length
+    ? workspace.computers.map(computer => ({
+        id: `device:${computer.deviceId}`, label: computer.name,
+        open: () => {
+          if (workspace.select(computer.deviceId)) {
+            setDisplay({ scope: displayScope, id: 'desktop' });
+            setStreamPaneView('device');
+            setVmDisplayVisible?.(true);
+          }
+        },
+      }))
+    : headerSelectorDevices.map(device => ({
+        id: `device:${device.deviceId}`, label: toEmployeeNameFromDevice(device) || 'Desktop',
+        open: () => showDesktop(device),
+      }));
+  const activeDesktop = nativePeer?.deviceId ?? workspace.computers.find(computer => computer.local)?.deviceId ?? primaryStreamDeviceId;
+  function showDesktop(device: RemoteHeaderDeviceOption) {
+    setDisplay({ scope: displayScope, id: 'desktop' });
+    setStreamPaneView('device');
+    const owner = getDeviceEmployeeEmployeeId(device) || device.employeeId;
+    if (device.deviceId === headerSelectorSelectedDeviceId) {
+      setDesktopStageTarget(null);
+      chatDesktopParticipants.setSelectedId(null);
+      setFocusedLiveStreamId(compactDesktopStream?.streamId ?? null);
+      setVmDisplayVisible?.(true);
+    } else if (owner && isRemoteScopedRoute && !nativeAgent) {
+      // A display selection must not change the recipient of an open chat or draft.
+      const sessionId = buildRemoteDesktopStreamSessionId({ deviceId: device.deviceId, remoteScoped: true });
+      const desktop = Object.values(allLiveStreamMaps[sessionId] ?? {}).find(stream =>
+        isDesktopLiveStream(stream) && stream.employeeId === owner && stream.status === 'running' && !stream.registeredDeviceId
+      );
+      // Never inherit the previous computer's stream ID, frame paths or input geometry.
+      const stream = desktop ?? buildDesktopPlaceholder(
+        { id: 'initial-desktop', displayName: device.deviceName, type: 'desktop', alias: 'desktop', layout: 'focused' },
+        sessionId, owner, { desktopPlatform: device.platform },
+      );
+      selectMountedDesktop({ employeeId: owner, deviceId: device.deviceId, sessionId, stream }, false);
+    } else {
+      selectEmployeeDevice(device.deviceId);
+    }
+  }
+  // The chat route may switch its transport to another employee. Restore the
+  // display from the current team roster, never from a previous session's frame.
+  const lastDisplay = React.useRef({ scope: displayScope, route: headerSelectorSelectedDeviceId,
+    device: primaryStreamDeviceId });
+  React.useLayoutEffect(() => {
+    const previous = lastDisplay.current;
+    lastDisplay.current = { scope: displayScope, route: headerSelectorSelectedDeviceId, device: primaryStreamDeviceId };
+    if (previous.scope !== displayScope || previous.route === headerSelectorSelectedDeviceId ||
+        !activeChatSessionId || !isRemoteScopedRoute || nativeAgent || projectSurfaceShown ||
+        fullscreenLiveStreamId || !previous.device || previous.device === headerSelectorSelectedDeviceId) return;
+    const selected = headerSelectorDevices.find(device => device.deviceId === previous.device && device.enabled !== false);
+    if (selected && (selected.employeeId || getDeviceEmployeeEmployeeId(selected))) showDesktop(selected);
+  });
+  const projects = webviews.map(project => ({
+    id: project.id, label: project.surface?.title || project.name,
+    open: () => {
+      setDisplay({ scope: displayScope, id: project.id });
+      if (project === matching) setStreamPaneView('project');
+      if (!activeChatSessionId && project.id !== registeredProjectId) selectProjectDirectory(project.path, project);
+    },
+  }));
+  if (currentSurface && !matching) projects.push({
+    id: 'current', label: currentSurface.title,
+    open: () => { setDisplay({ scope: displayScope, id: 'current' }); setStreamPaneView('project'); },
+  });
+
   return (
     <NewChatWorkspace
       hasConversation={Boolean(activeChatSessionId)}
@@ -5340,6 +5343,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         />
       ) : null}
       header={isProjectsPage || (!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId && !projectSurfaceExpanded) ? (
+          <>
           <EmployeePageHeader
             selector={null}
             recentChatDeviceId={runtimeDeviceId}
@@ -5368,6 +5372,12 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             onNewChat={handleNewChat}
             newChatHref={newChatHref}
           />
+          {showTabs && <WorkspaceTabs
+            desktops={desktopTabs}
+            projects={projects}
+            active={projectSurfaceShown ? preview?.id ?? matching?.id ?? 'current' : `device:${activeDesktop}`}
+          >{projectControls}</WorkspaceTabs>}
+          </>
         ) : null}
       dialogs={<>
       {inlineVoiceSession ? (
@@ -5432,7 +5442,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
               dim={!isElectronDesktopContext() && !isMobileEmbeddedNewChat && !isMobileNativeRuntimeView() &&
                 !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId && !projectSurfaceExpanded}
               native={isMobileNativeRuntimeView()}
-              rightChatPanelOpen={rightChatPanelOpen}
+              rightChatPanelOpen={panelVisible}
               showConversationTextOnly={showConversationTextOnly}
               fullscreen={Boolean(fullscreenLiveStreamId) || projectSurfaceExpanded}
               hasVisibleStreamSurface={hasVisibleStreamSurface}
@@ -5489,7 +5499,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
               </PageStreamSurface>}
               {(showVmStreamStage || mountedSurface) && <div
                 ref={streamStageElementRef}
-                className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
+                className={`aglit-new-chat-stream-stage ${panelVisible ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
                 data-stream-count={streamStageStreams.length}
                 data-windowed-chats-open={windowedChatsOpen ? 'true' : undefined}
                 data-windowed-chats-present={windowedChatsPresent ? 'true' : undefined}
@@ -5524,15 +5534,14 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 )}
                 {mountedSurface ? (
                   <div
-                    className={!projectSurface || projectSurfaceCovered ? 'hidden' : projectSurfaceShown
-                      ? `aglit-project-preview absolute inset-0 z-[15] flex flex-col bg-[#000] ${showNewChatComposer && !projectSurfaceExpanded ? '[html[data-aglit-mobile-layout=true]_&]:pb-[9.25rem]' : ''}`
-                      // Phones keep the stream's own buttons at the top left.
-                      : 'pointer-events-none absolute left-0 top-0 z-[15] [html[data-aglit-mobile-layout=true]_&]:left-auto [html[data-aglit-mobile-layout=true]_&]:right-0'}
+                    className={projectSurfaceShown
+                      ? `aglit-project-preview absolute inset-0 z-[15] flex flex-col bg-[#000] ${showNewChatComposer && !isMobileEmbeddedNewChat ? '[html[data-aglit-mobile-layout=true]_&]:pb-[calc(6rem+env(safe-area-inset-bottom))]' : ''}`
+                      : 'hidden'}
                   >
                     <ProjectSurfacePane
                       key={mountedSurface.url}
                       surface={mountedSurface}
-                      controlSession={projectSurface && rightChatPanelOpen && activeChatContext?.projectSurface
+                      controlSession={projectSurface && rightChatPanelOpen && activeChatContext?.projectSurface?.url === resolvedSurface?.url && activeChatContext?.projectSurface && !preview
                         ? activeChatSessionId ?? undefined : undefined}
                       view={!projectSurface || projectSurfaceCovered ? 'device' : streamPaneView}
                       onViewChange={setStreamPaneView}
@@ -5586,6 +5595,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       fullscreenLiveStreamId={fullscreenLiveStreamId}
                       deviceId={desktopStageTarget?.deviceId ?? (useLocalDesktopTransport ? undefined : focusedEmployeeDesktop?.deviceId ?? runtimeDeviceId)}
                       employeeName={
+                        (desktopStageTarget && headerSelectorDevices.find(device => device.deviceId === desktopStageTarget.deviceId)?.deviceName) ??
                         focusedEmployeeDesktop?.displayName ??
                         selectedAssistant?.name ??
                         selectedAssistantId
@@ -5634,16 +5644,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                   </StreamToolbarContext.Provider>
                   )}
                 </div>
-                {showStreamChatWorkspaceActions && !employeeConnectionPending && !projectSurfaceExpanded ? (
+                {showStreamToolbar && !employeeConnectionPending && !projectSurfaceExpanded ? (
                   <div ref={setStreamToolbar} data-stream-toolbar=""
-                    // The device puts its status and full-screen button here too: hide them behind the
-                    // project's page, and keep them clear of the switch while the device is shown.
-                    className={`pointer-events-none absolute inset-x-2 top-2 z-[60] flex flex-wrap items-start justify-end gap-1.5 [html[data-aglit-mobile-layout=true]_&]:hidden ${
-                      projectSurfaceShown ? '[&_[data-testid=webrtc-live-stream-status-banner]]:hidden [&_[data-testid=webrtc-live-stream-expand-button]]:hidden'
-                        : projectSurface && !projectSurfaceCovered ? 'pl-48' : ''}`}
-                  >
-                  <StreamChatWorkspaceActions />
-                  </div>
+                    className={projectSurfaceShown ? 'hidden' : 'pointer-events-none absolute inset-x-2 top-2 z-[60] flex flex-wrap items-start justify-end gap-1.5 [html[data-aglit-mobile-layout=true]_&]:hidden'}
+                  />
                 ) : null}
                 {participantPrimaryStream ? (
                   <button
@@ -5671,44 +5675,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 ) : null}
               </div>}
 
-              {showNewChatComposer ? (
+              {showNewChatComposer && !emptyPanel ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
                   <MovableNewChatGroup>
-                    <NewChatProjectCard
-                      employeeSelector={projectEmployeeSelector}
-                      catalog={projectCatalog}
-                      deviceSelectorHostRef={setDeviceSelectorHost}
-                      // The phone bridge owns one local computer and has no desktop
-                      // inventory endpoint. Peer selection stays in the employee menu.
-                      deviceSelector={!localPhone && (!showVmStreamStage || !participantPrimaryStream) &&
-                        (useLocalDesktopTransport || runtimeDeviceId) ? (
-                        <ComposerDeviceSelector employeeId={projectEmployeeId || activeChatEmployeeId} deviceId={runtimeDeviceId}
-                          localTransport={useLocalDesktopTransport} onSelect={chatDesktopParticipants.setSelectedId} />
-                      ) : undefined}
-                      key={projectScopeKey}
-                      employeeId={localPhone ? projectEmployeeId ?? '' : requestedProjectEmployeeId}
-                      deviceId={effectiveRemoteDeviceId ?? undefined}
-                      teamId={selectedEmployee.teamId || undefined}
-                      teamName={selectedEmployee.label}
-                      value={selectedProjectDirectory}
-                      projectLabel={projectDirectoryLabel}
-                      projects={registeredProjects}
-                      preferenceError={projectPreferenceError}
-                      disabled={launchingText || launchingVoice || initializingSession}
-                      onSelect={selectProjectDirectory}
-                      onOpenChange={setProjectPickerOpen}
-                    />
+                    {!showTabs && projectControls}
                     <NewChatComposer
-                      modelPicker={draftModelEmployeeId ? <ChatModelPicker key={draftModelScope}
-                        employeeId={draftModelEmployeeId} deviceId={effectiveRemoteDeviceId}
-                        connectForCatalog={isRemoteScopedRoute && effectiveRemoteDeviceId && effectiveRemoteDeviceId === getRemoteDeviceId() ? ensureRemoteScopedSession : undefined}
-                        value={draftModelSelection} defaults={draftModelEmployeeId === sessionLaunchEmployeeId ? currentVoiceSettings : undefined} disabled={launchingText || launchingVoice}
-                        onChange={async selection => {
-                          setDraftModel({ scope: draftModelScope, storageKey: draftModelStorageKey, selection });
-                          if (draftModelStorageKey) {
-                            try { window.localStorage.setItem(draftModelStorageKey, JSON.stringify(selection)); } catch {}
-                          }
-                        }} /> : undefined}
                       employeeId={sessionLaunchEmployeeId || employeeId}
                       agentDisplayName={agentDisplayName}
                       placeholderText={composerPlaceholder}
@@ -5740,17 +5711,17 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
               <aside
                 ref={chatDrawerElementRef}
                 className={`aglit-new-chat-drawer absolute inset-0 z-30 h-full w-full rounded-[12px] border-0 bg-white shadow-none sm:rounded-[20px] ${
-                  rightChatPanelOpen && !isMobileEmbeddedNewChat && !pendingSubmission && !localSubmittedTurn
+                  panelVisible && !isMobileEmbeddedNewChat && !pendingSubmission && !localSubmittedTurn
                     ? 'transition-all duration-300 ease-out'
                     : ''
                 } ${
-                  rightChatPanelOpen
+                  panelVisible
                     ? 'translate-x-0 opacity-100'
                     : 'pointer-events-none translate-x-[calc(100%+2rem)] opacity-0'
                 }`}
-                aria-hidden={!rightChatPanelOpen}
+                aria-hidden={!panelVisible}
               >
-                {rightChatPanelOpen ? (
+                {panelVisible ? (
                   <button
                     type="button"
                     className="aglit-new-chat-panel-resize-handle absolute -left-2 top-5 z-40 h-[calc(100%-2.5rem)] w-4 cursor-col-resize rounded-full text-transparent outline-none transition focus-visible:ring-2 focus-visible:ring-neutral-900/20"
@@ -5760,7 +5731,39 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                     Resize chat panel
                   </button>
                 ) : null}
-                {activeChatSessionId ? (
+                {emptyPanel && chatTarget ? (
+                  <React.Suspense fallback={null}>
+                    <div className="aglit-new-chat-embedded-panel flex h-full min-h-0 w-full flex-col overflow-hidden">
+                      <ChatDialog
+                        key={JSON.stringify([submissionAccount, effectiveRemoteDeviceId, chatTarget])}
+                        isOpen onClose={() => {}} employeeId={chatTarget} deviceId={effectiveRemoteDeviceId}
+                        sessionId={null} mode="text" allowSessionActions hideHeader
+                        useOverlayChrome={false} useCardChrome={false} layout="public"
+                        allowAgentNavigation={false} headerVariant="publicChat"
+                        suppressHeaderBorder suppressPublicStreamPane allowAppCapture
+                        containerClassName="aglit-new-chat-embedded-chat aglit-remote-chat-layout flex flex-1 min-h-0 max-h-full bg-transparent"
+                        agentConfigOverride={{ id: chatTarget, name: agentDisplayName,
+                          examplePhrases: toEmployeeExamplePhrases(agentExamplePhrases) }}
+                        additionalStreamPreview={compactDesktopPreview ?? undefined}
+                        onRequestStreamSelect={openChatDesktopFullscreen}
+                        onAvatarMonitorTargetChange={setAvatarMonitorTarget}
+                        onSessionIdChange={id => {
+                          if (id) openChatViewForSession(id, { employeeId: chatTarget, fullScreen: true });
+                        }}
+                        draftModelPicker={{
+                          employeeId: chatTarget, deviceId: effectiveRemoteDeviceId, disabled: creatingChat,
+                          onChange: model => openChatFor(chatTarget, effectiveRemoteDeviceId, agentDisplayName,
+                            { model, onCreated: expandMiniChat }),
+                        }}
+                        headerOverride={({ settingsId }) => <CompactChatHeader
+                          chat={{ sessionId: '', title: '', employeeId: chatTarget, deviceId: effectiveRemoteDeviceId,
+                            participants: [{ id: chatTarget, name: agentDisplayName }] }}
+                          onNewRecipient={expandMiniChat} settingsId={settingsId}
+                        />}
+                      />
+                    </div>
+                  </React.Suspense>
+                ) : activeChatSessionId ? (
                   <React.Suspense fallback={localSubmittedTurn ? <NewChatSubmissionPreview submission={localSubmittedTurn} additionalStreamPreview={compactDesktopPreview} /> : pendingSubmission ? <NewChatSubmissionPreview submission={pendingSubmission} additionalStreamPreview={compactDesktopPreview} /> : isMobileEmbeddedNewChat ? <EmployeeLoadingState /> : null}><RemoteChatPage
                     key={JSON.stringify([submissionAccount, routeDeviceId ?? effectiveRemoteDeviceId, activeChatSessionId])}
                     localSubmissionPreview={localSubmittedTurn ? (
@@ -5772,7 +5775,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                           releaseSubmissionHandoff(localSubmittedTurn);
                         }
                       : undefined}
-                    initialSurface={isCompactStreamViewport ? undefined : 'desktop'}
+                    initialSurface={isCompactStreamViewport || expandedDockChat ? undefined : 'desktop'}
                     publicStreamSessionIdOverride={
                       preservedStreamSessionId ??
                       latestDesktopStreamSessionId ??
@@ -5787,7 +5790,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       name: participant.displayName,
                       isActive: participant.isActive,
                     }))}
-                    onEmbeddedClose={closeActiveChatPanel}
+                    onEmbeddedClose={isCompactStreamViewport ? closeActiveChatPanel : undefined}
                   /></React.Suspense>
                 ) : chatPanelPending && pendingSubmission ? (
                   <NewChatSubmissionPreview submission={pendingSubmission} additionalStreamPreview={compactDesktopPreview} />

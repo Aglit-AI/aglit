@@ -9,10 +9,11 @@ import { useOpenWindowedChat } from '../new-chat/WindowedChatButton';
 
 type Recipient = { employeeId: string; deviceId: string; name: string; team: string; teamId: string };
 
-export function ChatEmployeePicker({ chat, name, onSettings }: {
+export function ChatEmployeePicker({ chat, name, onSettings, onCreated }: {
   chat: MiniChatDescriptor;
   name: string;
-  onSettings: () => void;
+  onCreated?: (next: MiniChatDescriptor) => void;
+  onSettings?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -42,7 +43,8 @@ export function ChatEmployeePicker({ chat, name, onSettings }: {
       </button>
       {open && <EmployeeList chat={chat} onSettings={onSettings}
         onClose={() => { setOpen(false); trigger.current?.focus(); }}
-        onChoose={recipient => void openChatFor(recipient.employeeId, recipient.deviceId, recipient.name, chat)} />}
+        onChoose={recipient => void openChatFor(recipient.employeeId, recipient.deviceId, recipient.name,
+          onCreated ? { onCreated } : { source: chat })} />}
     </div>
   );
 }
@@ -51,7 +53,7 @@ function EmployeeList({ chat, onClose, onChoose, onSettings }: {
   chat: MiniChatDescriptor;
   onClose: () => void;
   onChoose: (recipient: Recipient) => void;
-  onSettings: () => void;
+  onSettings?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const devices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
@@ -113,10 +115,10 @@ function EmployeeList({ chat, onClose, onChoose, onSettings }: {
         ))}
         {!results.length && <p className="p-3 text-neutral-500">No employees found</p>}
       </div>
-      <button type="button" onClick={() => { onClose(); onSettings(); }}
+      {chat.sessionId && onSettings && <button type="button" onClick={() => { onClose(); onSettings(); }}
         className="flex w-full items-center gap-2 border-t border-neutral-100 px-3 py-2 hover:bg-neutral-100">
         <Settings className="h-4 w-4" aria-hidden="true" />Chat settings
-      </button>
+      </button>}
     </div>
   );
 }

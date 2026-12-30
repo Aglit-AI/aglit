@@ -193,9 +193,13 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     const selected = result.data && typeof result.data === 'object' && 'selected' in result.data && result.data.selected;
     if (!result.success || typeof selected !== 'string' || !selected) throw Error(result.error || 'The shared project is unavailable.');
     const current = catalog.current.projects.find(item => item.id === project.id);
-    if (current) current.mountedPath = selected;
-    rememberSurface(project, result.data && typeof result.data === 'object' && 'project_surface' in result.data
-      ? result.data.project_surface as ProjectSurface | undefined : undefined, selected);
+    const surface = result.data && typeof result.data === 'object' && 'project_surface' in result.data
+      ? result.data.project_surface as ProjectSurface | undefined : undefined;
+    if (current) {
+      current.mountedPath = selected;
+      current.surface = surface;
+    }
+    rememberSurface(project, surface, selected);
     // Only a successful explicit mount should change the default for other sessions.
     if (intent) onPickedPath.current?.(selected);
     if (intent && !reviewOnly) saveNewChatProjectChoice(account, employeeId, project.id, project.name);

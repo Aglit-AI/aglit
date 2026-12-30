@@ -1,3 +1,4 @@
+import { ChatWorkspaceControls } from '../new-chat/ChatWorkspaceControls';
 import { subscribeWarmChatReads, warmChatReadInvalidation, revokeWarmChatRead } from '../../../utils/warmChatRead';
 import { deviceLastReachableAt, subscribeToDeviceReachability } from '../../../utils/deviceReachability';
 import { isHistoryTransportFailure } from '../dialog/historyRecovery';
@@ -1251,6 +1252,10 @@ export function WebChatDock({
     : chats;
 
   return (
+    <>
+    <div className="aglit-chat-footer-actions fixed bottom-4 left-2 z-[120]">
+      <ChatWorkspaceControls tone="dark" />
+    </div>
     <section
       ref={scrollContainerRef}
       className={WEB_CHAT_DOCK_SCROLL_CLASS_NAME}
@@ -1370,5 +1375,6 @@ export function WebChatDock({
         />
       </div>
     </section>
+    </>
   );
 }
