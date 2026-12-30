@@ -3145,7 +3145,25 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             query === FOLLOW_UP_CONTINUATION_PROMPT && typeof req.body?.followUpDispatchMessageId === 'string'
               ? req.body.followUpDispatchMessageId : undefined;
           let stillQueued = false;
-          if (dispatchId && !followUpDelivery && handlerFailureDetail !== null &&
+          // Native input stays in the mailbox until Codex acknowledges it.
+          // An empty delivery wrapper must not turn a startup failure into
+          // an unlimited series of new launches (EFTO-2948).
+          let startupExhausted = false;
+          const startupTimeout = failureProvider === 'codex' &&
+            /Codex native request timed out: (?:hooks\/list|thread\/start|thread\/resume|initialize)\b/.test(failureReason);
+          if (dispatchId && startupTimeout && !terminalPolicyFailure && !handoffBlockedReply &&
+              pendingUserMessageService?.hasPending(actualSessionId, dispatchId)) {
+            try {
+              const outcome = await storageManager.taskRuntime<string>('follow-up.startup-timeout', {
+                id: JSON.stringify([actualSessionId, dispatchId]),
+              });
+              stillQueued = outcome === 'scheduled';
+              startupExhausted = outcome === 'exhausted';
+            } catch (error) {
+              delayWriteFailed = true;
+              console.warn('[ProviderInvocationRouter] Could not record native startup timeout', error);
+            }
+          } else if (dispatchId && !followUpDelivery && handlerFailureDetail !== null &&
               !terminalPolicyFailure && !lastProviderErrorMessage && !handoffBlockedReply &&
               pendingUserMessageService?.hasPending(actualSessionId, dispatchId)) {
             try {
@@ -3160,6 +3178,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             }
           }
           const nextStep = delayWriteFailed ? 'Aglit could not confirm a retry. Check the chat before resending.'
+            : startupExhausted ? 'Codex could not start after a retry. Your message is saved. Check the project connection, then continue this chat.'
+            : startupTimeout && stillQueued ? 'Your message is saved. Aglit will retry startup once in a minute.'
             : deferred || stillQueued ? 'Aglit scheduled a retry for queued input.'
             : requestBodyTaskRunIdentity !== undefined ? 'This task attempt stopped. Check the latest task status before retrying.'
             : 'Check the latest response before sending your message again.';

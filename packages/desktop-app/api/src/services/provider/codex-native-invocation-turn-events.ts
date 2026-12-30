@@ -231,9 +231,9 @@ export const nativeTurnEventMethods = {
       { eventName: 'preToolUse', command: guard.lifecycleCommand, matcher, timeoutSec: 2147483 },
       { eventName: 'postToolUse', command: guard.lifecycleCommand, matcher, timeoutSec: 5 },
     ];
-    const inspect = async () => {
+    const inspect = async (cwd = this.options.cwd) => {
       const inventory = await this.request('hooks/list', {
-        cwds: [this.options.cwd],
+        cwds: [cwd],
       });
       const layer = inventory.data?.[0];
       if (!layer || layer.errors?.length) throw new Error('Cannot load the Codex command guard');
@@ -267,7 +267,10 @@ export const nativeTurnEventMethods = {
         return hook;
       });
     };
-    const hooks = await inspect();
+    // Read the generated manifest from the local session first. On Windows
+    // the project scan alone can take tens of seconds. The mandatory second
+    // inspection still loads the real project and checks every hash and policy.
+    const hooks = await inspect(this.options.localGuardDirectory);
     // Trust only this exact, runtime-generated guard, never every discovered hook.
     const edits = hooks
       .filter(hook => hook.trustStatus !== 'trusted' && hook.trustStatus !== 'managed')

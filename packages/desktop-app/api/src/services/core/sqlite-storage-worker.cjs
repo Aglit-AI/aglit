@@ -1130,6 +1130,25 @@ function executeTaskRuntime(action, payload) {
       ORDER BY available_at, created_at, id LIMIT ?`)
       .all(now, now, Math.max(1, Math.min(50, Number(payload.limit || 50))));
   }
+  if (action === 'follow-up.startup-timeout') {
+    // This row schedules a wake only. The original input and its native
+    // acknowledgement live in the mailbox. Never consume either on timeout.
+    return runTransaction(() => {
+      const row = database.prepare('SELECT payload FROM chat_follow_up_dispatch WHERE id = ?').get(payload.id);
+      if (!row) return 'gone';
+      const intent = JSON.parse(row.payload);
+      if (intent.verifiedInput || intent.failedTurnRetry) return 'unmanaged';
+      if (intent.startupRetryAt && intent.startupRetryAt <= now) {
+        database.prepare('DELETE FROM chat_follow_up_dispatch WHERE id = ?').run(payload.id);
+        return 'exhausted';
+      }
+      const due = Math.max(now + 60000, intent.retryAt || 0);
+      database.prepare(`UPDATE chat_follow_up_dispatch
+        SET payload = json_set(payload, '$.startupRetryAt', ?, '$.retryAt', ?),
+            available_at = MAX(available_at, ?) WHERE id = ?`).run(due, due, due, payload.id);
+      return 'scheduled';
+    });
+  }
   if (action === 'follow-up.refused') {
     return runTransaction(() => {
       // Update only an existing input. An acknowledged or cancelled delivery stays gone.
