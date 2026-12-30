@@ -530,12 +530,19 @@ async function main(setup) {
     }
     if (!installation.miniComputer && state.localPreferencesVersion !== 1)
       throw Error('Update the native app before choosing Remote Control and Project Sync.');
+    if (installation.miniComputer && (values['remote-control'] === 'off' || values['project-sync'] === 'off'))
+      throw Error('These opt-outs need the desktop CLI. Run aglit init on the computer joining the network.');
     // Preserve a local opt-out across authentication and server selection.
     const savedRemoteOff = state.remoteControlEnabled === false;
     const savedSyncOff = state.projectSyncEnabled === false;
     if (!installation.miniComputer && values['remote-control'] === 'off' && state.remoteControlEnabled !== false) {
       state = await control('disable', state.email && state.deviceId ? {expectedDeviceId: state.deviceId} : {});
       if (state.remoteControlEnabled !== false) throw Error('Remote Control could not be disabled before sign-in.');
+    }
+    // An explicit opt-out must take effect even if sign-in is cancelled.
+    if (!installation.miniComputer && values['project-sync'] === 'off' && !savedSyncOff) {
+      state = await control('project-sync', {enabled: 'false'});
+      if (state.projectSyncEnabled !== false) throw Error('Project Sync could not be disabled before sign-in.');
     }
     // Before sign-in, so the computer's first registration can say whether an AI coding agent ran setup.
     require('../src/setup-source.cjs').recordSetupSource(installation.profile);
@@ -571,7 +578,7 @@ async function main(setup) {
       await choice('remote-control', 'Allow remote control of this computer? Choose No to control other computers only.', savedRemoteOff ? false : state.remoteControlEnabled)));
     let enrolledClient;
     if (!installation.miniComputer) {
-      const projectSyncEnabled = await choice('project-sync', 'Enable Project Sync', savedSyncOff ? false : state.projectSyncEnabled);
+      const projectSyncEnabled = await choice('project-sync', 'Enable Project Sync for registered folders on this computer?', savedSyncOff ? false : state.projectSyncEnabled);
       const account = state.accountSession;
       const checkAccount = next => {
         if (!account || next.accountSession !== account || next.email !== state.email ||

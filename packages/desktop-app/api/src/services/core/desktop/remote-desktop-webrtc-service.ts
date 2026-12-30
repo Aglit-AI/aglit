@@ -2,7 +2,6 @@ import type { RegisteredDeviceInputWarning } from '@aglit-ai/types/device-contro
 import { isRemoteClientLeaseRevoked } from '../../remote/remote-client-revocation-lease';
 import { remoteClientRequestContext } from '../../remote/remote-client-request-context';
 import { RemoteSessionService } from '../../remote/remote-session-service';
-import type { RemoteAccessService } from '../../remote/remote-access-service';
 import * as fs from 'node:fs';
 import { getLocalSdkAuthorizationHeaders } from '../../sdk/local-sdk-authorization';
 import * as path from 'node:path';
@@ -13,10 +12,6 @@ import { FileStorageManager } from '../file-storage-manager';
 
 type WebRtcRole = 'host' | 'viewer';
 
-const revokeSessionTurn = (sessionId: string): void => {
-  if (!container.isRegistered('RemoteAccessService')) return;
-  void container.resolve<RemoteAccessService>('RemoteAccessService').revokeRemoteDesktopTurnSession(sessionId);
-};
 type RemoteDesktopWebRtcStreamType = 'desktop' | 'app' | 'browser';
 
 type SupervisorRoutingState = {
@@ -1012,7 +1007,6 @@ export class RemoteDesktopWebRtcService {
     let removedRevoked = false;
     for (const [sessionId, session] of merged) {
       if (session.remoteClientSessionId && isRemoteClientLeaseRevoked(this.userDataPath, session.remoteClientSessionId)) {
-        revokeSessionTurn(sessionId);
         removedRevoked = true;
         continue;
       }
@@ -1037,7 +1031,6 @@ export class RemoteDesktopWebRtcService {
           : pendingAgeMs > UNANSWERED_SESSION_VIEWER_IDLE_TTL_MS);
       if (answeredViewerIdle || unansweredViewerIdle || now - session.updatedAt > SESSION_TTL_MS) {
         this.sessions.delete(id);
-        revokeSessionTurn(id);
         removed = true;
       }
     }
@@ -1139,7 +1132,6 @@ export class RemoteDesktopWebRtcService {
   /** Direct desktop and browser viewers can lack a remote client session. */
   closeIncomingSessions(): void {
     this.syncSessions();
-    for (const id of this.sessions.keys()) revokeSessionTurn(id);
     this.sessions.clear();
     this.persistSessionsToDisk();
   }
@@ -1151,7 +1143,6 @@ export class RemoteDesktopWebRtcService {
       return null;
     }
     this.sessions.delete(sessionId);
-    revokeSessionTurn(sessionId);
     this.persistSessionsToDisk();
     return session;
   }

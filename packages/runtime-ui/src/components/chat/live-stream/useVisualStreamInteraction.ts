@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
-import { createRemoteDesktopInputFallbackScheduler } from './remoteDesktopInputFallbackScheduler';
 
 // ============================================================================
 // Types
@@ -55,19 +54,8 @@ export interface UseVisualStreamInteractionParams {
     isReady: (transport?: 'reliable' | 'volatile') => boolean;
     sendReliable: (payload: Record<string, unknown>) => boolean;
     sendVolatile?: (payload: Record<string, unknown>) => boolean;
-    subscribeReliableDeliveryFailures?: (
-      handler: (payload: Record<string, unknown>) => void
-    ) => () => void;
+    sendFileChunk: (payload: Record<string, unknown>) => Promise<void>;
   };
-  /** Optional fallback when WebRTC direct input transport is unavailable */
-  directInputFallback?: (payload: Record<string, unknown>) => Promise<void>;
-  /** Prefer the ordered fallback lane even when a direct channel reports open. */
-  preferFallbackInputTransport?: boolean;
-  /**
-   * Require the direct transport and fail closed when it is unavailable.
-   * WebRTC stream controls use this to guarantee that input never crosses the HTTP fallback path.
-   */
-  requireDirectInputTransport?: boolean;
 }
 
 /** Click event parameters */
@@ -247,17 +235,6 @@ const logDirectInputDispatch = (
   });
 };
 
-const logDirectInputTransportTelemetry = (details: Record<string, unknown>): void => {
-  if (
-    typeof window === 'undefined' ||
-    (!window.location.search.includes('debugInputEvents=1') &&
-      window.localStorage.getItem('aglit.debugInputEvents') !== '1')
-  ) {
-    return;
-  }
-  console.log('[VisualStreamInteraction] input-transport', details);
-};
-
 // ============================================================================
 // Helper: Determine stream type from appId
 // ============================================================================
@@ -317,9 +294,6 @@ export function useVisualStreamInteraction({
   tabId,
   enabled = true,
   directInputTransport,
-  directInputFallback,
-  preferFallbackInputTransport = false,
-  requireDirectInputTransport = false,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
   const supportedInputsRef = useRef(supportedInputs);
   supportedInputsRef.current = supportedInputs;
@@ -383,7 +357,7 @@ export function useVisualStreamInteraction({
     if (!hasTargetContext) {
       return false;
     }
-    return !requireDirectInputTransport || directInputTransport?.isReady('reliable') === true;
+    return directInputTransport?.isReady('reliable') === true;
   }, [
     effectiveDirectInputStreamType,
     enabled,
@@ -397,7 +371,6 @@ export function useVisualStreamInteraction({
     normalizedDisplayId,
     registeredDeviceId,
     directInputTransport,
-    requireDirectInputTransport,
   ]);
 
   const buildDirectInputTarget = useCallback(
@@ -446,43 +419,12 @@ export function useVisualStreamInteraction({
     [buildDirectInputTarget]
   );
 
-  const fallbackInputScheduler = useMemo(
-    () => createRemoteDesktopInputFallbackScheduler(logDirectInputTransportTelemetry),
-    []
-  );
-  const admittedFallback = useCallback(async (payload: Record<string, unknown>) => {
-    if (!supportsInput(payload.type)) throw new Error('This device does not support that input event');
-    await directInputFallback?.(payload);
-  }, [directInputFallback, supportsInput]);
-  fallbackInputScheduler.update(directInputFallback ? admittedFallback : undefined,
-    buildDirectInputPayload, JSON.stringify(buildDirectInputTarget()));
-  useEffect(() => {
-    if (
-      preferFallbackInputTransport ||
-      requireDirectInputTransport ||
-      !directInputTransport?.subscribeReliableDeliveryFailures
-    ) {
-      return;
-    }
-    return directInputTransport.subscribeReliableDeliveryFailures(payload => {
-      // Never retry selected credentials through the HTTP/tool lane.
-      if (payload.sensitive === true || !supportsInput(payload.type)) return;
-      void fallbackInputScheduler.sendPreparedReliable(payload);
-    });
-  }, [
-    directInputTransport,
-    fallbackInputScheduler,
-    preferFallbackInputTransport,
-    requireDirectInputTransport,
-    supportsInput,
-  ]);
-
   const sendDirectInput = useCallback(
     (
       payload: Record<string, unknown>,
       options: { transport?: 'reliable' | 'volatile'; directOnly?: boolean } = {}
     ): boolean => {
-      if (!supportsInput(payload.type) || (preferFallbackInputTransport && !options.directOnly)) {
+      if (!supportsInput(payload.type)) {
         return false;
       }
       if (!directInputTransport?.isReady(options.transport)) {
@@ -505,27 +447,7 @@ export function useVisualStreamInteraction({
         return false;
       }
     },
-    [buildDirectInputPayload, directInputTransport, preferFallbackInputTransport, supportsInput]
-  );
-
-  const sendFallbackInput = useCallback(
-    (payload: Record<string, unknown>): Promise<boolean> => {
-      if (!supportsInput(payload.type) || requireDirectInputTransport) {
-        return Promise.resolve(false);
-      }
-      return fallbackInputScheduler.sendReliable(payload);
-    },
-    [fallbackInputScheduler, requireDirectInputTransport, supportsInput]
-  );
-
-  const queueVolatileFallbackInput = useCallback(
-    (payload: Record<string, unknown>): boolean => {
-      if (!supportsInput(payload.type) || requireDirectInputTransport) {
-        return false;
-      }
-      return fallbackInputScheduler.queueVolatile(payload);
-    },
-    [fallbackInputScheduler, requireDirectInputTransport, supportsInput]
+    [buildDirectInputPayload, directInputTransport, supportsInput]
   );
 
   // Codex sends complete gestures. Keep intermediate pointer samples local;
@@ -554,14 +476,13 @@ export function useVisualStreamInteraction({
         coordinateSystem,
       };
       if (
-        sendDirectInput(payload, { transport: 'volatile' }) ||
-        queueVolatileFallbackInput(payload)
+        sendDirectInput(payload, { transport: 'volatile' })
       ) {
         return;
       }
       warnDirectInputUnavailable('move', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, supportsInput, queueVolatileFallbackInput, sendDirectInput]
+    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput]
   );
 
   // Click handler using p1_desktop tool
@@ -598,23 +519,9 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (
-        await sendFallbackInput({
-          type: 'click',
-          x: normalizedX,
-          y: normalizedY,
-          clickType,
-          coordinateSystem:
-            coordinateSystem ??
-            (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window'),
-        })
-      ) {
-        return;
-      }
-      void coordinateSystem;
       warnDirectInputUnavailable('click', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput, sendFallbackInput]
+    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput]
   );
 
   const mouseDown = useCallback(
@@ -650,20 +557,9 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (
-        await sendFallbackInput({
-          type: 'mouseDown',
-          x: normalizedX,
-          y: normalizedY,
-          clickType: clickType === 'right' ? 'right' : 'left',
-          coordinateSystem: resolvedCoordinateSystem,
-        })
-      ) {
-        return;
-      }
       warnDirectInputUnavailable('click', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput, sendFallbackInput]
+    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput]
   );
 
   const mouseUp = useCallback(
@@ -681,7 +577,7 @@ export function useVisualStreamInteraction({
         const payload = moved ? {type:'drag',fromX:start.x,fromY:start.y,toX:Math.round(x),toY:Math.round(y),coordinateSystem:'viewport'}
           : {type:'click',x:Math.round(x),y:Math.round(y),clickType:start.button,coordinateSystem:'viewport'};
         if (!supportsInput(payload.type)) return;
-        if (!sendDirectInput(payload) && !await sendFallbackInput(payload)) warnDirectInputUnavailable('click','browser');
+        if (!sendDirectInput(payload)) warnDirectInputUnavailable('click','browser');
         return;
       }
       const normalizedX = Math.round(x);
@@ -706,20 +602,9 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (
-        await sendFallbackInput({
-          type: 'mouseUp',
-          x: normalizedX,
-          y: normalizedY,
-          clickType: clickType === 'right' ? 'right' : 'left',
-          coordinateSystem: resolvedCoordinateSystem,
-        })
-      ) {
-        return;
-      }
       warnDirectInputUnavailable('click', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput, sendFallbackInput]
+    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput]
   );
 
   const mouseDrag = useCallback(
@@ -757,20 +642,13 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      // HTTP drag samples share mouseDown/mouseUp ordering. The scheduler
-      // coalesces pending samples without letting them overtake the press.
-      if (await sendFallbackInput(payload)) {
-        return;
-      }
       warnDirectInputUnavailable('move', effectiveDirectInputStreamType);
     },
     [
       effectiveDirectInputStreamType,
       isReady,
       supportsInput,
-      queueVolatileFallbackInput,
       sendDirectInput,
-      sendFallbackInput,
     ]
   );
 
@@ -814,21 +692,9 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (
-        await sendFallbackInput({
-          type: 'drag',
-          fromX: Math.round(fromX),
-          fromY: Math.round(fromY),
-          toX: Math.round(toX),
-          toY: Math.round(toY),
-          coordinateSystem,
-        })
-      ) {
-        return;
-      }
       warnDirectInputUnavailable('click', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput, sendFallbackInput]
+    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput]
   );
 
   // Scroll handler using p1_desktop tool
@@ -874,14 +740,11 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (queueVolatileFallbackInput(payload)) {
-        return;
-      }
       void derivedDirection;
       void amount;
       warnDirectInputUnavailable('scroll', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, supportsInput, queueVolatileFallbackInput, sendDirectInput]
+    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput]
   );
 
   const gesture = useCallback(
@@ -912,12 +775,9 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (await sendFallbackInput(payload)) {
-        return;
-      }
       warnDirectInputUnavailable('click', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput, sendFallbackInput]
+    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput]
   );
 
   // Type handler using p1_desktop tool
@@ -948,21 +808,12 @@ export function useVisualStreamInteraction({
         return;
       }
       if (directOnly) throw new Error('The private input channel is disconnected.');
-      if (
-        await sendFallbackInput({
-          type: 'type',
-          text,
-          ...(sensitive ? { sensitive: true } : {}),
-        })
-      ) {
-        return;
-      }
       void text;
       void reason;
       void sensitive;
       warnDirectInputUnavailable('type', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput, sendFallbackInput]
+    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput]
   );
 
   const clipboard = useCallback(
@@ -987,12 +838,9 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (await sendFallbackInput(payload)) {
-        return;
-      }
       warnDirectInputUnavailable('clipboard', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput, sendFallbackInput]
+    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput]
   );
 
   // Key handler using p1_desktop tool action
@@ -1019,23 +867,13 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (
-        await sendFallbackInput({
-          type: 'key',
-          key: key.trim(),
-          ...(modifiers ? { modifiers } : {}),
-          ...(typeof repeat === 'number' && repeat > 1 ? { repeat: Math.min(32, repeat) } : {}),
-        })
-      ) {
-        return;
-      }
       void key;
       void reason;
       void modifiers;
       void repeat;
       warnDirectInputUnavailable('key', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput, sendFallbackInput]
+    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput]
   );
 
   // File drop: delivers local file(s) over the direct (WebRTC) transport so the
@@ -1047,8 +885,7 @@ export function useVisualStreamInteraction({
     async (params: FileDropParams) => {
       if (!supportsInput('fileDrop')) return;
       if (!isReady) {
-        console.warn('[VisualStreamInteraction] Not ready for file drop');
-        return;
+        throw Error('Direct file transfer unavailable');
       }
 
       const resolvedCoordinateSystem =
@@ -1070,12 +907,8 @@ export function useVisualStreamInteraction({
       };
 
       if (params.transferId) {
-        if (requireDirectInputTransport || !directInputFallback ||
-            !['desktop','app'].includes(effectiveDirectInputStreamType))
-          throw Error('This surface does not allow versioned HTTP file transfers');
-        // Await the original authenticated HTTP acceptance for each chunk. Never
-        // downgrade it to a legacy fileDrop or retry it over a different transport.
-        await directInputFallback(buildDirectInputPayload(payload));
+        if (!directInputTransport) throw Error('Direct connection unavailable');
+        await directInputTransport.sendFileChunk(buildDirectInputPayload(payload));
         return;
       }
 
@@ -1087,13 +920,9 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (await sendFallbackInput(payload)) {
-        return;
-      }
-      warnDirectInputUnavailable('fileDrop', effectiveDirectInputStreamType);
+      throw Error('Direct file transfer failed');
     },
-    [effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput, sendFallbackInput,
-      requireDirectInputTransport, directInputFallback, buildDirectInputPayload]
+    [directInputTransport, effectiveDirectInputStreamType, isReady, supportsInput, sendDirectInput, buildDirectInputPayload]
   );
 
   return {

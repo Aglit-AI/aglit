@@ -47,6 +47,16 @@ import java.util.concurrent.*
 
   @ReactMethod fun execute(id: String, username: String, hostKey: String, url: String, headers: ReadableMap,
                            command: String, timeoutMs: Double, promise: Promise) {
+    runCommand(id, username, hostKey, url, headers, command, timeoutMs, null, promise)
+  }
+
+  @ReactMethod fun executePeer(id: String, username: String, hostKey: String, url: String,
+      headers: ReadableMap, command: String, timeoutMs: Double, offer: ReadableMap, promise: Promise) {
+    runCommand(id, username, hostKey, url, headers, command, timeoutMs, offer, promise)
+  }
+
+  private fun runCommand(id: String, username: String, hostKey: String, url: String, headers: ReadableMap,
+      command: String, timeoutMs: Double, offer: ReadableMap?, promise: Promise) {
     val entry = entries[id]
     if (entry == null) { promise.reject("SSH_IDENTITY", "Phone SSH identity expired"); return }
     workers.execute {
@@ -61,7 +71,9 @@ import java.util.concurrent.*
         require(uri.scheme == "wss" && uri.rawUserInfo == null && uri.fragment == null && uri.path == "/remote-access/api/ssh/stream")
         check(!entry.closed && entry.session == null)
         deadline = timers.schedule({ entry.close() }, timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-        val wire = Wire(url, headers); entry.wire = wire; stage = "transport"
+        val peer = offer?.let { PrivateSshPeer.select(it) }
+        check(!entry.closed)
+        val wire = Wire(url, headers, peer); entry.wire = wire; stage = "transport"
         wire.awaitOpen()
         check(!entry.closed)
         val jsch = JSch()
@@ -118,6 +130,10 @@ import java.util.concurrent.*
           })
         } finally { channel.disconnect() }
       } catch (error: Throwable) {
+        if (error is PrivateSshPeer.Unreachable) {
+          promise.reject("SSH_UNREACHABLE", "No verified route. Check the trusted Wi-Fi network and allow Aglit through the computer's firewall.")
+          return@execute
+        }
         val reason = if (stage == "transport") entry.wire?.failure ?: error.javaClass.simpleName else error.javaClass.simpleName
         promise.reject("SSH_FAILED", "Phone SSH $stage failed ($reason); command outcome may be unknown")
       } finally { deadline?.cancel(false); entries.remove(id, entry); entry.close() }
@@ -136,13 +152,15 @@ import java.util.concurrent.*
     @Synchronized fun text() = bytes.toString("UTF-8")
   }
   /** Bounded stream adapter; OkHttp authenticates transport, JSch authenticates SSH. */
-  private class Wire(url: String, headers: ReadableMap) : Closeable {
+  private class Wire(url: String, headers: ReadableMap, peer: PrivateSshPeer?) : Closeable {
     private val queue = ArrayBlockingQueue<ByteArray>(16)
     private val opened = CountDownLatch(1)
     @Volatile private var ended = false
     @Volatile private var ready = false
     @Volatile var failure: String? = null
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+      .proxy(java.net.Proxy.NO_PROXY).retryOnConnectionFailure(false)
+      .apply { if (peer != null) peer.configure(this) }
       .connectTimeout(15, TimeUnit.SECONDS).pingInterval(10, TimeUnit.SECONDS).build()
     private val socket: WebSocket
     val input = object : InputStream() {
@@ -169,10 +187,17 @@ import java.util.concurrent.*
       }
     }
     init {
-      val request = Request.Builder().url(url)
-      val allowed = setOf("authorization", "x-aglit-remote-session", "x-aglit-user-email", "x-aglit-client-instance", "cookie", "x-aglit-public-chat-session", "x-aglit-csrf", "x-aglit-authorization", "origin")
-      val iterator = headers.keySetIterator()
-      while (iterator.hasNextKey()) { val key = iterator.nextKey(); require(key.lowercase() in allowed); request.header(key, headers.getString(key) ?: error("Missing SSH header")) }
+      val uri = java.net.URI(url)
+      val target = if (peer != null) {
+        require(uri.rawAuthority == "peer.invalid")
+        "wss://" + peer.authority + uri.rawPath + "?" + uri.rawQuery
+      } else {
+        require(uri.rawAuthority.matches(Regex("[a-z0-9-]{1,63}\\.[a-z0-9-]{1,63}\\.ts\\.net:(8446|9443)")))
+        url
+      }
+      val token = requireNotNull(headers.getString("X-Aglit-Remote-Session"))
+      require(token.isNotBlank())
+      val request = Request.Builder().url(target).header("X-Aglit-Remote-Session", token)
       socket = client.newWebSocket(request.build(), object : WebSocketListener() {
         override fun onOpen(ws: WebSocket, response: Response) { ready = true; opened.countDown() }
         override fun onMessage(ws: WebSocket, bytes: ByteString) { if (bytes.size > 65536 || !queue.offer(bytes.toByteArray())) close() }

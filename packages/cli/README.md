@@ -106,8 +106,10 @@ To control other computers without letting them control this one, choose **No**
 when asked to allow remote control of this computer. You can also run
 `aglit init --remote-control off --project-sync off`. Choose `--project-sync on`
 if you want to sync team projects. The client skips local model selection,
-screen permissions and Chrome extension setup. Run `aglit console`, sign in
-if prompted and select an authorized computer. That computer still verifies access.
+screen permissions and Chrome extension setup. The web Console lists your own
+computers. To share a project, both participants must enroll their computers
+on the same team and use the signed project connection. Signing in to the
+website alone does not authorize a shared connection.
 Each flag accepts `on` or `off`. Enabling access requires local approval.
 Turning off sync closes shares and mounts and keeps the files.
 

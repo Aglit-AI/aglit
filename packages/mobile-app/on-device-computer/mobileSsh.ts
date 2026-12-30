@@ -1,17 +1,21 @@
 import {projectPhoneProof} from './mobileProjectIdentity';
-import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
+import * as Crypto from 'expo-crypto';
+import { describeSshAccess, verifiedStreamOrigin } from '@aglit-ai/runtime-api/provider/ssh-access';
 import { NativeModules, Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import {
   generateNonce, prepareSignedRemoteSessionRequest, signRaw,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
-import { mobileDeviceIdentityStorageKey } from '../utils/mobileDeviceIdentity';
+import { mobileDeviceIdentityStorageKey, verifyPinnedStreamRoute } from '../utils/mobileDeviceIdentity';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
+
+const directConnectionHelp = 'Your firewall or network may be blocking the direct connection. Try the same trusted Wi-Fi. On Mac, open System Settings → Network → Firewall → Options, add Aglit and allow incoming connections. On Windows, open Windows Security → Firewall & network protection → Allow an app through firewall → Change settings, then allow Aglit on Private networks only.';
 
 type NativeSsh = {
   createIdentity(): Promise<{ id: string; public_key: string }>;
   execute(id: string, username: string, hostKey: string, url: string, headers: Record<string, string>, command: string, timeout: number):
     Promise<{ output: string; exit_code: number; protocol: 'SSH-2.0'; host_key_verified: true }>;
+  executePeer?: (...args: [...Parameters<NativeSsh['execute']>, unknown]) => ReturnType<NativeSsh['execute']>;
   close(id: string): Promise<void>;
 };
 export function describeMobileSshAccess() {
@@ -49,7 +53,13 @@ async function pairedTransport(getContext: () => NativeDeviceAssetContext,
       target.pathname = '/remote-access/api/ssh/' + operation; target.search = ''; target.hash = '';
       target.searchParams.set('deviceId', deviceId); return target;
     };
-    const streamRequest = (tunnelId: string) => {
+    const streamRequest = async (tunnelId: string, privateStream: unknown, peerRoute?: unknown) => {
+      const nonce = btoa(String.fromCharCode(...Crypto.getRandomBytes(32))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+      // A relative path would be rejected by native URL validation. The reserved
+      // hostname is never resolved by the pinned native transport.
+      const direct = peerRoute ? 'https://peer.invalid' : await verifiedStreamOrigin(privateStream, nonce,
+        (key, data, proof) => verifyPinnedStreamRoute(session.verifiedIdentityFingerprint!, key, data, proof));
+      await assertCurrent();
       const stream = route('stream'); stream.searchParams.set('tunnel_id', tunnelId);
       const signed = prepareSignedRemoteSessionRequest({}, {
         requestContext: { method: 'GET', path: stream.toString() }, signing: context.signing,
@@ -58,12 +68,9 @@ async function pairedTransport(getContext: () => NativeDeviceAssetContext,
       });
       for (const [query, header] of [['_v', 'version'], ['_ts', 'timestamp'], ['_nonce', 'nonce'], ['_sig', 'signature']])
         stream.searchParams.set(query, signed.headers['x-aglit-request-' + header]);
-      stream.protocol = 'wss:';
-      const headers: Record<string, string> = {};
-      for (const [key, value] of Object.entries(signed.headers))
-        if (['authorization', 'x-aglit-remote-session', 'x-aglit-user-email', 'x-aglit-client-instance', 'cookie', 'x-aglit-public-chat-session', 'x-aglit-csrf', 'x-aglit-authorization'].includes(key.toLowerCase())) headers[key] = value;
-      headers.Origin = url.origin;
-      return { stream, headers };
+      const target = new URL(stream.pathname + stream.search, direct);
+      target.protocol = 'wss:';
+      return {stream: target, headers: {'X-Aglit-Remote-Session': session.sessionToken!}};
     };
     return {context, route, assertCurrent, streamRequest};
 }
@@ -95,9 +102,13 @@ export async function mobileProjectFile(getContext: () => NativeDeviceAssetConte
     const project = opened.project as {groupId?:string;user?:string;password?:string} | undefined;
     if (project?.groupId !== group || project.user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(project.password ?? ''))
       throw Error('Invalid enrolled project credentials');
-    const {stream,headers} = streamRequest(id);
-    const result = JSON.parse(await native.projectFile(JSON.stringify({...operation, Group:group,Password:project.password,URL:stream.toString(),Headers:headers})));
+    // Prefer the pairing-bound offer even if a Tailscale origin is advertised.
+    // A failure after upgrading must never cause a second SMB operation.
+    const peerRoute = opened.peerRoute;
+    const {stream,headers} = await streamRequest(id, opened.privateStream, peerRoute);
+    const result = JSON.parse(await native.projectFile(JSON.stringify({...operation, PeerRoute:peerRoute, Group:group,Password:project.password,URL:stream.toString(),Headers:headers})));
     await assertCurrent();
+    if (!invalid && result?.error === 'direct project connection unreachable') throw Error(directConnectionHelp);
     if (invalid || typeof result?.text !== 'string') throw Error(result?.error || 'Project operation failed');
     return result as {text:string;data?:string;entries?:Array<{name:string;directory:boolean}>};
   } finally { clearInterval(timer); await close(); }
@@ -135,16 +146,21 @@ export function createMobileSsh(
           typeof opened.host_key !== 'string' || !/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(opened.host_key)) throw new Error('Invalid SSH endpoint identity');
       tunnelId = opened.tunnel_id;
       await assertCurrent();
-      const {stream,headers} = streamRequest(tunnelId);
+      const peerRoute = native.executePeer ? opened.peerRoute : undefined;
+      const {stream,headers} = await streamRequest(tunnelId, opened.privateStream, peerRoute);
       timer = setInterval(() => {
         if (checking) return;
         checking = true; void assertCurrent().catch(cancel).finally(() => { checking = false; });
       }, 1000);
       if (invalid) throw new Error('SSH stopped');
-      const result = await native.execute(identity.id, opened.username, opened.host_key, stream.toString(), headers, input.command, timeout);
+      const args: Parameters<NativeSsh['execute']> = [identity.id, opened.username, opened.host_key, stream.toString(), headers, input.command, timeout];
+      const result = peerRoute && native.executePeer ? await native.executePeer(...args, peerRoute) : await native.execute(...args);
       await assertCurrent();
       if (invalid) throw new Error('SSH stopped; command outcome may be unknown');
       return { success: result.exit_code === 0, device_id: deviceId, ...result, completion_observed: true };
+    } catch (error) {
+      if ((error as {code?: string} | null)?.code === 'SSH_UNREACHABLE') throw Error(directConnectionHelp);
+      throw error;
     } finally {
       clearInterval(timer); signal?.removeEventListener('abort', cancel);
       await native.close(identity.id).catch(() => {});

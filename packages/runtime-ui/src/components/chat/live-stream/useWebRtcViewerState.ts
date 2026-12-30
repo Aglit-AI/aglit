@@ -18,7 +18,6 @@ import { isNativeViewerHidden } from '../../../utils/mobileAppLifecycle';
 
 import { LiveStreamSurfaceActivity } from './liveStreamSurfaceActivity';
 
-import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import { WEBRTC_RETRY_EVENT, getWebRtcLiveStreamKey } from './webRtcLiveStreamState';
 
 type UseWebRtcViewerStateOptions = {
@@ -65,8 +64,8 @@ export const useWebRtcViewerState = ({
   const takeDesktopControlOnConnectRef = useRef(false);
 
   const webRtcPeerRef = useRef<RTCPeerConnection | null>(null);
-  const webRtcInputReliableChannelRef = useRef<RemoteDesktopInputTransport | null>(null);
-  const webRtcInputVolatileChannelRef = useRef<RemoteDesktopInputTransport | null>(null);
+  const webRtcInputReliableChannelRef = useRef<RTCDataChannel | null>(null);
+  const webRtcInputVolatileChannelRef = useRef<RTCDataChannel | null>(null);
   const webRtcPollTimerRef = useRef<number | null>(null);
   const [webRtcSessionId, setWebRtcSessionId] = useState<string | null>(null);
   const webRtcSessionIdValueRef = useRef<string | null>(null);

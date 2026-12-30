@@ -637,7 +637,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   }, [documentVisible, mediaScopeKey]);
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
   const [webRtcInputReady, setWebRtcInputReady] = useState(false);
-  const recoverInputBindingRef = useRef<((rejectedSessionId: string) => boolean) | null>(null);
   const [webRtcInputSessionBinding, setWebRtcInputSessionBinding] =
     useState<WebRtcInputSessionBinding | null>(null);
   const watchOnly = webRtcInputSessionBinding && webRtcInputSessionBinding.viewerStateKey === webRtcStateKey &&
@@ -919,7 +918,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     // selects DataChannel vs authenticated HTTP fallback; it must not disable input.
     isInteractive: isRtcInteractive && Boolean(inputSessionId),
     remotePlatform: event.desktopPlatform ?? null,
-    recoverInputBindingRef,
     sessionId: inputSessionId,
     streamId: webrtcStreamId,
     // Every input packet must bind to the live peer lease, including the
@@ -991,7 +989,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     return `${hours}:${minutes}:${seconds}.${ms}`;
   }, []);
 
-  const { connectionDetails, isRelayedConnection } = useWebRtcLiveStreamViewer({
+  const { connectionDetails, showNetworkHelp } = useWebRtcLiveStreamViewer({
     lastViewerInputAtRef,
     registeredDeviceId,
     employeeId,
@@ -1017,7 +1015,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     setWebRtcConnected,
     setWebRtcInputReady,
     onInputSessionBinding: setWebRtcInputSessionBinding,
-    recoverInputBindingRef,
     setDesktopInputControl,
     takeDesktopInputControlRef,
     desktopControlTakenOver: desktopControlTakenOver !== null,
@@ -1557,11 +1554,6 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           View only
         </span>
       )}
-      {streamType === 'desktop' && webRtcConnected && isRelayedConnection && (
-        <span className="shrink-0 whitespace-nowrap rounded bg-black/50 px-1.5 py-0.5 text-[10px] text-white/80">
-          Relayed connection
-        </span>
-      )}
     </div>
   );
 
@@ -1753,6 +1745,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             : [webRtcAudioWarnings.microphone].filter((message): message is string => Boolean(message))
         }
         webRtcBootstrapping={webRtcBootstrapping}
+        showNetworkHelp={showNetworkHelp && !desktopControlTakenOverMessage}
         webRtcUnavailableMessage={desktopControlTakenOverMessage ?? webRtcUnavailableMessage}
         webRtcVideoRef={webRtcVideoRef}
         onLoadedMetadata={handleVideoLoadedMetadata}

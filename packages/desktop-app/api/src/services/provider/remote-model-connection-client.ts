@@ -5,7 +5,7 @@ import path from 'node:path';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { PathManager } from '../../utils/path-manager';
 import { createBearerAuthHeaders } from '../../utils/public-api-client';
-import { createECDH, createHash, createPrivateKey, createPublicKey, type KeyObject, randomBytes, randomUUID, sign } from 'node:crypto';
+import { createECDH, createHash, createPrivateKey, createPublicKey, type KeyObject, randomBytes, randomUUID, sign, verify } from 'node:crypto';
 import { verifyDeviceIdentityProof } from '@aglit-ai/crypto/device-identity';
 import { startDevicePairingClient, verifyDevicePairingConfirmation } from '@aglit-ai/crypto/remote-device-pairing';
 import { prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest, deriveRemoteSessionAesKeyFromEcdh, decryptRemoteSessionPayload, isRemoteSessionEncryptedPayload } from '@aglit-ai/crypto/remote-session-crypto';
@@ -16,6 +16,9 @@ import { buildRuntimeApiPath } from '@aglit-ai/types/generated/runtime-api-types
 import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
 import { remoteRequestProofData } from '@aglit-ai/crypto/request-proof';
+import type { PeerRoute } from '../remote/peer-stream-network';
+import { selectPeerStream } from '../remote/peer-stream-client';
+import { verifiedStreamOrigin } from '@aglit-ai/runtime-api/provider/ssh-access';
 import { connectPrivateSshStream } from '../remote/private-ssh-stream';
 import { prepareNativeRuntimeOperation } from '../devices/native-runtime-operation';
 
@@ -92,7 +95,7 @@ let privateTimingWindow = 0, privateTimingCount = 0, transferSequence = 0;
 const privateTimingEntered = new Set<string>();
 if (process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT)
   console.info('[PrivateTransferTiming]', { operation: 'module', phase: 'client-loaded', elapsedMs: 0 });
-function reportPrivateTransferPhase(operation: 'list-agents' | 'folder-exchange' | 'employee-tool' | 'chat-read', phase: PrivateTransferPhase, started: number, transfer: number): void {
+function reportPrivateTransferPhase(operation: 'list-agents' | 'employee-tool' | 'chat-read', phase: PrivateTransferPhase, started: number, transfer: number): void {
   const elapsedMs = Math.round(performance.now() - started);
   if (elapsedMs < 1000 && phase !== 'entered') return;
   const now = Date.now();
@@ -125,14 +128,14 @@ export async function requestPrivateDevice(deps: {
   isOwnedPeer?(): Promise<boolean>;
   /** Bind this channel to the enrolled computer's signing key. */
   nativeDeviceOnly?: boolean;
-}, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'exchangeFolderSync' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'listFolderSyncCatalog' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }, options?: { foreground?: boolean; employeeSource?: boolean; ownerChatRead?: boolean }): Promise<Response> {
+}, operation: 'syncProviderAccountFolder' | 'proxyModelResponses' | 'openSshTunnel' | 'closeSshTunnel' | 'listAgents' | 'executeAgentTool' | 'codexMemoryBackend' | 'publishCodexMemorySnapshot' | 'exchangeTaskReassignment' | 'listFolderSyncCatalog' | 'nativeRuntimeRequest', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }, options?: { foreground?: boolean; employeeSource?: boolean; ownerChatRead?: boolean }): Promise<Response> {
   const nativeOperation = operation === 'nativeRuntimeRequest'
     ? prepareNativeRuntimeOperation(deps.nativeRuntimeOperation, deps.endpoint.device_id) : undefined;
   if (nativeOperation) body = nativeOperation.body;
   let route: string;
   if (operation === 'nativeRuntimeRequest') {
     route = nativeOperation!.path;
-  } else if (operation === 'exchangeFolderSync' || operation === 'executeAgentTool') {
+  } else if (operation === 'executeAgentTool') {
     const employeeId = deps.routeParameters?.employeeId;
     if (!employeeId?.trim()) throw Error('Explicit employee required for the private device operation');
     route = buildRuntimeApiPath(operation, { employeeId });
@@ -143,8 +146,8 @@ export async function requestPrivateDevice(deps: {
   // sequence number, never a device ID, account, task, request body or URL.
   const devTiming = process.env.NODE_ENV === 'development' && Boolean(process.env.AGLIT_DEV_SOURCE_ROOT);
   const ownerRead = operation === 'nativeRuntimeRequest' && options?.ownerChatRead === true;
-  const timing = ownerRead || operation === 'listAgents' || operation === 'executeAgentTool' || (operation === 'exchangeFolderSync' && devTiming);
-  const timingOperation = ownerRead ? 'chat-read' : operation === 'listAgents' ? 'list-agents' : operation === 'executeAgentTool' ? 'employee-tool' : 'folder-exchange';
+  const timing = ownerRead || operation === 'listAgents' || operation === 'executeAgentTool';
+  const timingOperation = ownerRead ? 'chat-read' : operation === 'listAgents' ? 'list-agents' : 'employee-tool';
   const transfer = timing ? ++transferSequence : 0;
   const started = timing ? performance.now() : 0;
   if (timing && devTiming && !privateTimingEntered.has(timingOperation)) {
@@ -494,13 +497,12 @@ export async function requestPrivateDevice(deps: {
     });
   recordSyncResult(response);
   completePhase('send'); waitingPhase = 'download';
-  const folderTransfer = operation === 'exchangeFolderSync';
-  if (operation === 'openSshTunnel' || operation === 'closeSshTunnel' || folderTransfer) {
+  if (operation === 'openSshTunnel' || operation === 'closeSshTunnel') {
     const reader = response.body?.getReader(), chunks: Uint8Array[] = []; let size = 0;
     if (!reader) throw Error('Missing private channel response');
     try {
       for (;;) { const next = await reader.read(); if (next.done) break;
-        size += next.value.byteLength; if (size > (folderTransfer ? 1024 * 1024 : 128 * 1024)) throw Error('Private channel response too large'); chunks.push(next.value); }
+        size += next.value.byteLength; if (size > 128 * 1024) throw Error('Private channel response too large'); chunks.push(next.value); }
     } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
     response = new Response(Buffer.concat(chunks), { status: response.status, headers: response.headers });
   }
@@ -548,8 +550,14 @@ export function requestRemoteModel(deps: Parameters<typeof requestPrivateDevice>
 
 /** Bootstrap and host-key exchange remain on the authenticated encrypted HTTP
  * channel. Only standard SSH ciphertext travels on this one-use signed stream. */
-export async function preparePrivateSshWebSocket(deps: Parameters<typeof requestPrivateDevice>[0], tunnelId: string) {
+export async function preparePrivateSshWebSocket(deps: Parameters<typeof requestPrivateDevice>[0], tunnelId: string, privateStream: unknown, peerRoute?: PeerRoute) {
   if (!/^[a-f0-9-]{36}$/.test(tunnelId)) throw Error('Invalid SSH stream');
+  const peer = await selectPeerStream(peerRoute);
+  const direct = peer?.origin ?? await verifiedStreamOrigin(privateStream, randomBytes(32).toString('base64url'), (key, data, proof) => {
+    const der = Buffer.from(key, 'base64');
+    return createHash('sha256').update(der).digest('hex') === deps.endpoint.identity_fingerprint &&
+      verify('RSA-SHA256', Buffer.from(data), createPublicKey({key: der, format: 'der', type: 'spki'}), Buffer.from(proof, 'base64'));
+  });
   const owner = await deps.identity(); await deps.assertDevice(deps.endpoint.device_id);
   const origin = new URL(deps.origin);
   if (origin.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && origin.protocol === 'http:' && origin.hostname === '127.0.0.1')) throw Error('Secure Aglit origin required');
@@ -557,17 +565,17 @@ export async function preparePrivateSshWebSocket(deps: Parameters<typeof request
   const client = clients.get(privateDeviceClientKey(origin, deps.endpoint, Boolean(recovery ?? approved)));
   const identity = await readRemoteDeviceIdentity(PathManager.getUserDataPath());
   if (!client?.auth || currentScope !== JSON.stringify([owner.ownerId, owner.email, owner.sessionId ?? '', identity.fingerprint])) throw Error('Verify and prepare the SSH endpoint first');
-  const url = new URL('/remote-access/api' + buildRuntimeApiPath('streamSshTunnel', {}), origin);
+  const url = new URL('/remote-access/api' + buildRuntimeApiPath('streamSshTunnel', {}), direct);
   url.searchParams.set('deviceId', deps.endpoint.device_id); url.searchParams.set('tunnel_id', tunnelId);
   if (deps.nativeDeviceOnly) url.searchParams.set('projectOnly', '1');
   const nonce = randomUUID(), timestamp = String(Date.now());
   const data = await remoteRequestProofData({}, nonce, { version: '2', timestamp, method: 'GET', path: url.pathname + url.search, sessionToken: client.auth.sessionToken });
   url.searchParams.set('_v', '2'); url.searchParams.set('_ts', timestamp); url.searchParams.set('_nonce', nonce);
   url.searchParams.set('_sig', sign('RSA-SHA256', Buffer.from(data), client.signing.privateKey).toString('base64'));
-  url.protocol = origin.protocol === 'https:' ? 'wss:' : 'ws:';
-  return { url: url.href, headers: { ...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()), 'X-Aglit-Remote-Session': client.auth.sessionToken, 'X-Aglit-User-Email': owner.email, 'X-Aglit-Client-Instance': client.clientId } };
+  url.protocol = 'wss:';
+  return { url: url.href, certificate: peer?.certificate, headers: { 'X-Aglit-Remote-Session': client.auth.sessionToken } };
 }
 
-export async function openPrivateSshWebSocket(deps: Parameters<typeof requestPrivateDevice>[0], tunnelId: string) {
-  return connectPrivateSshStream(await preparePrivateSshWebSocket(deps, tunnelId));
+export async function openPrivateSshWebSocket(deps: Parameters<typeof requestPrivateDevice>[0], tunnelId: string, privateStream: unknown, peerRoute?: PeerRoute) {
+  return connectPrivateSshStream(await preparePrivateSshWebSocket(deps, tunnelId, privateStream, peerRoute));
 }

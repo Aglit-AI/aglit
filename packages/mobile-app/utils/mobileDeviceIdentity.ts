@@ -32,6 +32,11 @@ async function mutateIdentityPin(write:()=>Promise<void>):Promise<void> {
 export const mobileDeviceIdentityStorageKey = (accountId: string, deviceId: string) =>
   scopedMobileStorageKey(`aglit_verified_device_identity_${hex(sha256(JSON.stringify([accountId.trim().toLowerCase(), deviceId])))}`);
 
+export function verifyPinnedStreamRoute(pin: string, publicKey: string, data: string, signature: string) {
+  const der = forge.util.binary.raw.decode(forge.util.decode64(publicKey));
+  return hex(sha256(der)) === pin && verifyMobileDeviceIdentitySignature(publicKey, data, signature);
+}
+
 export function verifyMobileDeviceIdentitySignature(
   publicKeyBase64: string,
   data: string,

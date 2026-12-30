@@ -3,9 +3,8 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouse
 import type { StreamCollaborationState, StreamControlRevoked, StreamPoint } from '../../../../../desktop-app/shared/remote-media/streamCollaboration';
 import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 import { getContainedMediaContentRect } from './mediaContentRect';
-import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 
-export function useStreamCollaboration(channel: RemoteDesktopInputTransport | null, connected: boolean,
+export function useStreamCollaboration(channel: RTCDataChannel | null, connected: boolean,
   onControl: (state: RemoteDesktopInputControlUiState) => void) {
   const [state, setState] = useState<StreamCollaborationState | null>(null);
   const [drawing, setDrawing] = useState(false);

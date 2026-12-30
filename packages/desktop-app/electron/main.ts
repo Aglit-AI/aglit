@@ -27,7 +27,6 @@ import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-au
 import { createLocalApiAuthorization, createLocalRequestGuard, shouldServeRendererDocument } from '../api/src/middleware/local-api-guard';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
-import { isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
 import { findAvailablePort, findOperatingSystemPort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
@@ -75,7 +74,6 @@ import { promisify } from 'util';
 import { getRemoteInfraConfig, resetRemoteInfraConfigCache } from '../api/src/config/remote-config';
 import { getDesktopBuildInfo, getDesktopBuildInfoSummary } from '../api/src/build-info';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
-import { registerLocalPersistentPublisherOrchestrator } from '../api/src/services/remote/persistent-publisher-orchestrator';
 import {
   dispatchWebRtcInput,
   type WebRtcInputMessage,
@@ -106,8 +104,6 @@ import { assertIsolatedDevUserDataPath } from '../shared/user-data-isolation';
 import { NativeExecutionAdmission } from '../api/src/services/native-execution-admission';
 import { folderSync } from '../api/src/services/devices/folder-sync-service';
 import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';
-import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
-import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 import { setupScreenOverlayHandlers } from './screen-overlay';
 import {
   isRestartResourceProcessCommand,
@@ -6681,11 +6677,6 @@ const registerAppLevelIpcHandlers = () => {
         event.senderFrame?.url === documentUrl
       ));
   };
-  const permitHostRelayCandidate = async (event: IpcMainInvokeEvent, sessionId: string, candidate: string) => {
-    if (!isTrustedWebRtcHost(event) || !container.isRegistered('RemoteAccessService')) return;
-    await container.resolve<RemoteAccessService>('RemoteAccessService')
-      .permitRemoteDesktopTurnHostCandidate(sessionId, candidate);
-  };
 
   disposeDesktopWebAuthn?.();
   disposeDesktopWebAuthn = registerDesktopWebAuthnIpc({
@@ -6783,6 +6774,7 @@ const registerAppLevelIpcHandlers = () => {
   ipcMain.handle(
     'remote-desktop:webrtc-set-host-answer',
     async (event: IpcMainInvokeEvent, payload?: { sessionId?: string; sdp?: string }) => {
+      if (!isTrustedWebRtcHost(event)) return { success: false, error: 'Trusted WebRTC host required' };
       const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
       const sdp = typeof payload?.sdp === 'string' ? payload.sdp : '';
       if (!sessionId || !sdp) {
@@ -6790,9 +6782,6 @@ const registerAppLevelIpcHandlers = () => {
       }
       try {
         const webrtc = container.resolve(RemoteDesktopWebRtcService);
-        for (const candidate of sdp.split(/\r?\n/).filter(line => line.startsWith('a=candidate:')).slice(0, 32)) {
-          await permitHostRelayCandidate(event, sessionId, candidate);
-        }
         const result = webrtc.setAnswer(sessionId, 'host', sdp);
         if (!result) {
           console.warn('[RemoteDesktopWebRtc][IPC] set-host-answer miss', {
@@ -6822,14 +6811,13 @@ const registerAppLevelIpcHandlers = () => {
   ipcMain.handle(
     'remote-desktop:webrtc-add-host-ice-candidate',
     async (event: IpcMainInvokeEvent, payload?: { sessionId?: string; candidate?: unknown }) => {
+      if (!isTrustedWebRtcHost(event)) return { success: false, error: 'Trusted WebRTC host required' };
       const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
       if (!sessionId || !payload?.candidate) {
         return { success: false, error: 'sessionId and candidate are required' };
       }
       try {
         const webrtc = container.resolve(RemoteDesktopWebRtcService);
-        const candidate = (payload.candidate as { candidate?: unknown }).candidate;
-        if (typeof candidate === 'string') await permitHostRelayCandidate(event, sessionId, candidate);
         const result = webrtc.addIceCandidate(sessionId, 'host', payload.candidate);
         if (!result) {
           console.warn('[RemoteDesktopWebRtc][IPC] add-host-ice-candidate miss', {
@@ -11850,44 +11838,8 @@ if (shouldRunRuntimeSupervisor) {
       if (process.platform === 'darwin' && shouldStartHiddenForManagedRuntime()) {
         applyManagedHiddenAppShellForStartup('supervisor-ready');
       }
-      const managedDeviceId = (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim();
-      let persistentPublisherLifecycle;
-      if (managedDeviceId && isProviderMediaFanoutEnabled()) {
-        configureDesktopDisplayMediaRequestHandler();
-        persistentPublisherLifecycle = createElectronPersistentDesktopPublisherLifecycle({
-          BrowserWindow,
-          ipcMain,
-          userDataPath: PathManager.getUserDataPath(),
-          deviceId: managedDeviceId,
-          publicApiBaseUrl:
-            process.env.AGLIT_APP_ORIGIN?.trim() ||
-            process.env.AGLIT_PUBLIC_API_BASE_URL?.trim() ||
-            '',
-          prepareCapture(webContentsId, request) {
-            pendingDisplayMediaTargetsByWebContentsId.set(webContentsId, {
-              streamId: request.streamId,
-              streamType: request.streamType,
-              appId: request.appId,
-              appName: request.appName,
-              windowId: request.windowId,
-              windowTitle: request.windowTitle,
-              displayId: request.displayId,
-              captureSpeakerAudio: false,
-              requestedAt: Date.now(),
-            });
-          },
-          async dispatchInput(request, packet) {
-            const message = packet as WebRtcInputMessage;
-            if (!message?.type || !message.target) {
-              throw new Error('Cloudflare Realtime input packet is missing type or target');
-            }
-            await dispatchWebRtcInput(request.employeeId, request.sessionId, message);
-          },
-        });
-      }
       const supervisor = await startRuntimeGenerationSupervisor({
         stableMainPort: Number(process.env.SERVER_PORT || 49117),
-        ...(persistentPublisherLifecycle ? { persistentPublisherLifecycle } : {}),
       });
       if (isDevModeEarly()) {
         await initializeStatusTray();
@@ -12249,70 +12201,6 @@ if (shouldRunRuntimeSupervisor) {
       }
 
       // Initialize services (this starts Express server)
-      let localPersistentPublisherLifecycle:
-        | ReturnType<typeof createElectronPersistentDesktopPublisherLifecycle>
-        | undefined;
-      const localManagedDeviceId = !isSupervisedRuntimeGeneration
-        ? (process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim()
-        : '';
-      if (localManagedDeviceId && isProviderMediaFanoutEnabled()) {
-        try {
-          configureDesktopDisplayMediaRequestHandler();
-          localPersistentPublisherLifecycle = createElectronPersistentDesktopPublisherLifecycle({
-            BrowserWindow,
-            ipcMain,
-            userDataPath: PathManager.getUserDataPath(),
-            deviceId: localManagedDeviceId,
-            publicApiBaseUrl:
-              process.env.AGLIT_APP_ORIGIN?.trim() ||
-              process.env.AGLIT_PUBLIC_API_BASE_URL?.trim() ||
-              '',
-            prepareCapture(webContentsId, request) {
-              pendingDisplayMediaTargetsByWebContentsId.set(webContentsId, {
-                streamId: request.streamId,
-                streamType: request.streamType,
-                appId: request.appId,
-                appName: request.appName,
-                windowId: request.windowId,
-                windowTitle: request.windowTitle,
-                displayId: request.displayId,
-                captureSpeakerAudio: false,
-                requestedAt: Date.now(),
-              });
-            },
-            async dispatchInput(request, packet) {
-              const message = packet as WebRtcInputMessage;
-              if (!message?.type || !message.target) {
-                throw new Error('Cloudflare Realtime input packet is missing type or target');
-              }
-              await dispatchWebRtcInput(request.employeeId, request.sessionId, message);
-            },
-          });
-          const buildInfo = getDesktopBuildInfo();
-          await localPersistentPublisherLifecycle.reconcile({
-            appPath: __filename,
-            fingerprint:
-              buildInfo?.publisherFingerprint?.trim() ||
-              `local-dev-${buildInfo?.buildId || 'source'}`,
-          });
-          registerLocalPersistentPublisherOrchestrator(request =>
-            localPersistentPublisherLifecycle!.orchestrate(request)
-          );
-          app.once('before-quit', () => {
-            registerLocalPersistentPublisherOrchestrator(null);
-            void localPersistentPublisherLifecycle?.close();
-          });
-          console.log('[PersistentDesktopPublisher] Local lifecycle ready');
-        } catch (error) {
-          registerLocalPersistentPublisherOrchestrator(null);
-          void localPersistentPublisherLifecycle?.close();
-          localPersistentPublisherLifecycle = undefined;
-          console.warn(
-            '[PersistentDesktopPublisher] Local lifecycle unavailable; continuing without it',
-            error
-          );
-        }
-      }
       {
         const start = Date.now();
         logStartupMilestone('initializeServices_start');
@@ -12420,12 +12308,6 @@ if (shouldRunRuntimeSupervisor) {
             host: '127.0.0.1',
             mainWindow,
             autoUpdaterService,
-            orchestratePersistentPublisher: (request: PersistentDesktopPublisherOrchestration) => {
-              if (!localPersistentPublisherLifecycle) {
-                throw new Error('Publisher lifecycle unavailable');
-              }
-              return localPersistentPublisherLifecycle.orchestrate(request);
-            },
             getLocalBridgeToken: () => {
               const configPath =
                 process.env.AGLIT_API_SDK_IPC_CONFIG_PATH?.trim() ||

@@ -35,7 +35,6 @@ import { RemoteDesktopHostService } from '../services/core/desktop/remote-deskto
 import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus';
 import { StreamStateRepository } from '../runtime/desktop-streams';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
-import type { RemoteAccessService } from '../services/remote/remote-access-service';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { isAuthorizedRemoteDesktopInputTarget } from './remote-desktop-webrtc-input-target';
 import { getMacWebRtcAppInputCapabilities } from '../services/core/desktop/macos-webrtc-input-worker';
@@ -65,10 +64,6 @@ const publicSessionTarget = (target: RemoteDesktopWebRtcSessionTarget | undefine
 };
 
 const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
-const issueViewerTurn = (session: ReturnType<RemoteDesktopWebRtcService['createSession']>) => {
-  if (session.tailnetOnly || !session.remoteClientSessionId || !container.isRegistered('RemoteAccessService')) return null;
-  return container.resolve<RemoteAccessService>('RemoteAccessService').issueRemoteDesktopTurnIceServer(session.sessionId);
-};
 const readHostTailnetOnly = async (): Promise<boolean> => {
   const { remoteDesktopTailnetOnly } = await container.resolve(SystemSettingsService).getSettings();
   if (remoteDesktopTailnetOnly === undefined) return false;
@@ -84,18 +79,6 @@ const WEBRTC_HOST_READY_TIMEOUT_MS = 30_000;
 const WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS = 500;
 const DIRECT_DESKTOP_HOST_READY_HINT_MS = 75;
 const ROOT_EMPLOYEE_ID = 'root-agent';
-const MAX_REGISTERED_INPUTS_ACKNOWLEDGED_EARLY = 4;
-const registeredInputsInFlight = new Map<string, number>();
-
-type RemoteDesktopMediaFanout = {
-  transport: 'cloudflare-stream-whep';
-  playbackUrl: string;
-};
-
-// All remote media uses the authenticated direct WebRTC session and ICE/TURN.
-export const getCloudflareStreamFanout = (
-  _target?: RemoteDesktopWebRtcSessionTarget
-): RemoteDesktopMediaFanout | null => null;
 
 export const buildRemoteDesktopWebRtcRoutePath = (
   routePrefix: string | undefined,
@@ -674,8 +657,15 @@ export function addRemoteDesktopWebRtcRoutes(
   const routePath = (suffix: string): string =>
     buildRemoteDesktopWebRtcRoutePath(routePrefix, suffix);
 
-  // JSON signaling and PNG frame payloads share the authenticated IPC/HTTP controller.
-  // Continuous binary video stays on the HTTP streaming transport.
+  // A remote request can also reach the shared chats router. Only local
+  // capture and input adapters may use host-side media or control handlers.
+  const hostOnly: RequestHandler = (req: RemoteAccessRequest, res, next) => {
+    if (!localRouter || req.remoteSession || remoteClientRequestContext.getStore()) {
+      res.status(403).json({ error: 'direct_webrtc_required' });
+      return;
+    }
+    next();
+  };
   const register = (method: 'GET' | 'POST' | 'DELETE', path: string, ...handlers: RequestHandler[]) => {
     if (!localRouter || path.endsWith('/device-video')) {
       router[method.toLowerCase() as 'get'](path, ...handlers);
@@ -698,6 +688,7 @@ export function addRemoteDesktopWebRtcRoutes(
   register('GET',
     routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/device-video'),
     ...middleware,
+    hostOnly,
     async (req: RemoteAccessRequest, res: Response) => {
       const { sessionId, webrtcSessionId } = req.params;
       if (validateSessionOwner && !validateSessionOwner(req, res, sessionId)) return;
@@ -763,6 +754,7 @@ export function addRemoteDesktopWebRtcRoutes(
   register('GET',
     routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/device-frame'),
     ...middleware,
+    hostOnly,
     async (req: RemoteAccessRequest, res: Response) => {
       const { sessionId, webrtcSessionId } = req.params;
       if (validateSessionOwner && !validateSessionOwner(req, res, sessionId)) return;
@@ -852,10 +844,6 @@ export function addRemoteDesktopWebRtcRoutes(
         const tailnetOnly = await readHostTailnetOnly();
         const iceServers = tailnetOnly ? [] : await resolveRequestIceServers(req);
         const webrtc = getRemoteDesktopWebRtcService();
-        const fanout = getCloudflareStreamFanout(requestedTarget);
-        const hostTarget = fanout
-          ? { ...(requestedTarget ?? {}), fanoutOnly: true }
-          : requestedTarget;
         // Direct viewers may have no remote client binding. Recheck after
         // target and ICE resolution, immediately before allocating the host.
         if (!await container.resolve(SystemSettingsService).isAnywhereAccessEnabled() || req.socket?.destroyed)
@@ -864,7 +852,7 @@ export function addRemoteDesktopWebRtcRoutes(
           hostContext.employeeId,
           hostContext.chatSessionId,
           hostContext.streamId,
-          hostTarget,
+          requestedTarget,
           iceServers,
           tailnetOnly,
           watchOnly
@@ -901,7 +889,6 @@ export function addRemoteDesktopWebRtcRoutes(
             ...(requestedTarget?.sendViewerMicrophoneAudio !== undefined
               ? { sendViewerMicrophoneAudio: requestedTarget.sendViewerMicrophoneAudio }
               : {}),
-            ...(fanout ? { fanoutOnly: true } : {}),
           },
           timestamp: new Date().toISOString(),
         });
@@ -931,7 +918,6 @@ export function addRemoteDesktopWebRtcRoutes(
           ...(requestedTarget?.sendViewerMicrophoneAudio !== undefined
             ? { sendViewerMicrophoneAudio: requestedTarget.sendViewerMicrophoneAudio }
             : {}),
-          ...(fanout ? { fanoutOnly: true } : {}),
         });
 
         hostReadyPromise.then(hostReady => {
@@ -950,10 +936,7 @@ export function addRemoteDesktopWebRtcRoutes(
         // Let a direct viewer prepare its offer while the host acquires capture.
         const directDesktop = session.chatSessionId.startsWith('stream-only-') &&
           !requestedTarget?.registeredDeviceId && (requestedTarget?.streamType ?? 'desktop') === 'desktop';
-        const [hostReady, viewerTurn] = await Promise.all([
-          peekWebRtcHostReady(hostReadyPromise, directDesktop ? DIRECT_DESKTOP_HOST_READY_HINT_MS : undefined),
-          issueViewerTurn(session),
-        ]);
+        const hostReady = await peekWebRtcHostReady(hostReadyPromise, directDesktop ? DIRECT_DESKTOP_HOST_READY_HINT_MS : undefined);
         const hostStatus = getRemoteDesktopHostService().getStatus(webrtc);
 
         console.log(`📡 [${logPrefix}] Device WebRTC host connect:complete`, {
@@ -964,7 +947,6 @@ export function addRemoteDesktopWebRtcRoutes(
           elapsedMs: Date.now() - startedAt,
           hostReady,
         });
-        if (viewerTurn) res.setHeader('Cache-Control', 'no-store');
         return res.json({
           success: true,
           sessionId: session.sessionId,
@@ -972,12 +954,11 @@ export function addRemoteDesktopWebRtcRoutes(
           employeeId: session.employeeId,
           streamId: session.streamId,
           target: publicSessionTarget(session.target),
-          iceServers: viewerTurn ? [...sessionIceServers, viewerTurn] : sessionIceServers,
+          iceServers: sessionIceServers,
           tailnetOnly: session.tailnetOnly,
           createdAt: session.createdAt,
           hostReady,
           host: hostStatus,
-          ...(fanout ? { fanout } : {}),
         });
       } catch (error: any) {
         console.error(`❌ [${logPrefix}] Failed to connect remote desktop WebRTC host:`, error);
@@ -1052,10 +1033,6 @@ export function addRemoteDesktopWebRtcRoutes(
           catch { console.warn(`[${logPrefix}] Native app held-key capability is unavailable`); }
         }
         const webrtc = getRemoteDesktopWebRtcService();
-        const fanout = getCloudflareStreamFanout(requestedTarget);
-        const hostTarget = fanout
-          ? { ...(requestedTarget ?? {}), fanoutOnly: true }
-          : requestedTarget;
         // Direct viewers may have no remote client binding. Recheck after
         // target and ICE resolution, immediately before allocating the host.
         if (!await container.resolve(SystemSettingsService).isAnywhereAccessEnabled() || req.socket?.destroyed)
@@ -1064,7 +1041,7 @@ export function addRemoteDesktopWebRtcRoutes(
           requestEmployeeId,
           chatSessionId,
           streamId,
-          hostTarget,
+          requestedTarget,
           iceServers,
           tailnetOnly,
           watchOnly
@@ -1101,7 +1078,6 @@ export function addRemoteDesktopWebRtcRoutes(
             ...(requestedTarget?.sendViewerMicrophoneAudio !== undefined
               ? { sendViewerMicrophoneAudio: requestedTarget.sendViewerMicrophoneAudio }
               : {}),
-            ...(fanout ? { fanoutOnly: true } : {}),
           },
           timestamp: new Date().toISOString(),
         });
@@ -1131,7 +1107,6 @@ export function addRemoteDesktopWebRtcRoutes(
           ...(requestedTarget?.sendViewerMicrophoneAudio !== undefined
             ? { sendViewerMicrophoneAudio: requestedTarget.sendViewerMicrophoneAudio }
             : {}),
-          ...(fanout ? { fanoutOnly: true } : {}),
         });
         hostReadyPromise.then(hostReady => {
           if (hostReady === null) {
@@ -1145,10 +1120,7 @@ export function addRemoteDesktopWebRtcRoutes(
             });
           }
         });
-        const [hostReady, viewerTurn] = await Promise.all([
-          peekWebRtcHostReady(hostReadyPromise),
-          issueViewerTurn(session),
-        ]);
+        const hostReady = await peekWebRtcHostReady(hostReadyPromise);
         console.log(
           `📡 [${logPrefix}] Created remote desktop WebRTC session ${session.sessionId} for ${chatSessionId}/${streamId}`
         );
@@ -1161,19 +1133,17 @@ export function addRemoteDesktopWebRtcRoutes(
           elapsedMs: Date.now() - startedAt,
           hostReady,
         });
-        if (viewerTurn) res.setHeader('Cache-Control', 'no-store');
         return res.json({
           success: true,
           sessionId: session.sessionId,
           chatSessionId: session.chatSessionId,
           streamId: session.streamId,
           target: publicSessionTarget(session.target),
-          iceServers: viewerTurn ? [...sessionIceServers, viewerTurn] : sessionIceServers,
+          iceServers: sessionIceServers,
           tailnetOnly: session.tailnetOnly,
           createdAt: session.createdAt,
           hostReady,
           ...(appInputCapabilities ? { appInputCapabilities } : {}),
-          ...(fanout ? { fanout } : {}),
         });
       } catch (error: any) {
         console.error(`❌ [${logPrefix}] Failed to create remote desktop WebRTC session:`, error);
@@ -1214,6 +1184,7 @@ export function addRemoteDesktopWebRtcRoutes(
   register('POST',
     routePath('/:sessionId/remote-desktop/webrtc/input'),
     ...middleware,
+    hostOnly,
     async (req: RemoteAccessRequest, res: Response) => {
       if (getRestrictedTeamRole(req)) return res.status(403).json({ error: 'team_role_forbidden' });
       try {
@@ -1331,58 +1302,7 @@ export function addRemoteDesktopWebRtcRoutes(
             return res.json({ success:true, accepted:true });
           } finally { complete.release(); }
         }
-        if (
-          inputMessage.type === 'click' &&
-          /^device-ios-[0-9a-f]{24}$/.test(inputTarget.registeredDeviceId ?? '') &&
-          'inputDebugId' in inputMessage &&
-          typeof inputMessage.inputDebugId === 'string' &&
-          /^click-[a-z0-9]{1,16}-\d{1,16}$/.test(inputMessage.inputDebugId)
-        ) {
-          console.info('[RemoteDesktopWebRTC] Authorized iPhone proxy tap', { inputDebugId: inputMessage.inputDebugId });
-        }
-        if (webrtcSession?.target?.registeredDeviceId &&
-            ['click', 'drag', 'type', 'key'].includes(inputMessage.type)) {
-          const viewerSessionId = remoteClientRequestContext.getStore();
-          const signalingSessionId = webrtcSession.sessionId;
-          const inFlight = registeredInputsInFlight.get(signalingSessionId) ?? 0;
-          const dispatch = dispatchWebRtcInput(requestEmployeeId, chatSessionId, inputMessage);
-          if (req.query.inputAck === 'queued' && viewerSessionId &&
-              webrtcSession.remoteClientSessionId === viewerSessionId && webrtcSession.answerSdp &&
-              inFlight < MAX_REGISTERED_INPUTS_ACKNOWLEDGED_EARLY) {
-            // The dispatcher still executes input once and in order. A bounded
-            // number of outstanding acknowledgments keeps the browser responsive
-            // without allowing an unresponsive device to build up a long queue.
-            registeredInputsInFlight.set(signalingSessionId, inFlight + 1);
-            void dispatch.catch(error => {
-              const needsApproval = error instanceof Error &&
-                /UI Automation was not authorized|WebDriverAgent startup is still in progress/i.test(error.message);
-              const warning = needsApproval ? 'iphone-approval-required' : 'unconfirmed';
-              console.warn('[RemoteDesktopWebRTC] Registered input outcome:', warning);
-              getRemoteDesktopWebRtcService().reportRegisteredInputWarning(
-                signalingSessionId, viewerSessionId, warning
-              );
-            }).catch(() => {
-              console.warn('[RemoteDesktopWebRTC] Could not publish the registered input warning');
-            }).finally(() => {
-              const remaining = (registeredInputsInFlight.get(signalingSessionId) ?? 1) - 1;
-              if (remaining > 0) registeredInputsInFlight.set(signalingSessionId, remaining);
-              else registeredInputsInFlight.delete(signalingSessionId);
-            });
-          } else {
-            // Preserve backpressure and the native result for older clients.
-            await dispatch;
-          }
-          return res.json({ success: true, accepted: true });
-        }
-        // Authorization and queue admission are the HTTP contract. Input execution can involve
-        // native automation and must not hold the viewer's fallback queue open until that work
-        // completes: a slow host response otherwise turns typing and scrolling into multi-second
-        // bursts. dispatchWebRtcInput synchronously admits ordered input to its per-stream queue
-        // before returning the promise, so acknowledge immediately and report execution failures
-        // asynchronously without sacrificing host-side ordering.
-        void dispatchWebRtcInput(requestEmployeeId, chatSessionId, inputMessage).catch(error => {
-          console.error(`❌ [${logPrefix}] Failed to execute accepted WebRTC input:`, error);
-        });
+        await dispatchWebRtcInput(requestEmployeeId, chatSessionId, inputMessage);
         return res.json({ success: true, accepted: true });
       } catch (error: any) {
         console.error(`❌ [${logPrefix}] Failed to dispatch WebRTC input:`, error);
@@ -1397,6 +1317,7 @@ export function addRemoteDesktopWebRtcRoutes(
   register('GET',
     routePath('/:sessionId/remote-desktop/webrtc/clipboard'),
     ...middleware,
+    hostOnly,
     async (req: RemoteAccessRequest, res: Response) => {
       if (getRestrictedTeamRole(req)) return res.status(403).json({ error: 'team_role_forbidden' });
       try {

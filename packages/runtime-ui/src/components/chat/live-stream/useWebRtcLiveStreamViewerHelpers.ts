@@ -1,9 +1,7 @@
 import type { RegisteredDeviceInputWarning } from '@aglit-ai/types/device-control';
-import { isProviderMediaFanoutEnabled } from '../../../../../desktop-app/shared/remote-media/remote-media-transport-policy';
 import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
-import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 import type { WebRtcHostCursorMessage } from './webRtcLiveStreamShared';
 
@@ -70,7 +68,6 @@ export type UseWebRtcLiveStreamViewerOptions = {
   setWebRtcConnected: React.Dispatch<React.SetStateAction<boolean>>;
   setWebRtcInputReady: React.Dispatch<React.SetStateAction<boolean>>;
   onInputSessionBinding?: (binding: WebRtcInputSessionBinding | null) => void;
-  recoverInputBindingRef?: React.MutableRefObject<((rejectedSessionId: string) => boolean) | null>;
   setDesktopInputControl?: React.Dispatch<React.SetStateAction<RemoteDesktopInputControlUiState>>;
   takeDesktopInputControlRef?: React.MutableRefObject<(() => void) | null>;
   /** The viewer was booted by Take control; its stop must end the remote session. */
@@ -88,8 +85,8 @@ export type UseWebRtcLiveStreamViewerOptions = {
   webRtcClientActive: boolean;
   webRtcConnected: boolean;
   webRtcConnectedRef: React.MutableRefObject<boolean>;
-  webRtcInputReliableChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
-  webRtcInputVolatileChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
+  webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
+  webRtcInputVolatileChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcInstanceTokenRef: React.MutableRefObject<number>;
   webRtcPeerRef: React.MutableRefObject<RTCPeerConnection | null>;
   webRtcPollTimerRef: React.MutableRefObject<number | null>;
@@ -141,15 +138,6 @@ export const shouldMonitorWebRtcMediaProgress = (
   visibilityState: DocumentVisibilityState | undefined
 ): boolean => visibilityState !== 'hidden';
 
-/**
- * The Cloudflare Realtime poll can run every second. Skipping the 30s cooldown
- * when the peer is already gone reconnects web/mobile viewers in a visible loop.
- * Torn-down viewers still recover on the next allowed tick.
- */
-export const shouldBypassWebRtcActiveReconnectCooldown = (_state: {
-  hasPeer: boolean;
-  hasSessionId: boolean;
-}): boolean => false;
 
 export const shouldReconnectWebRtcAfterMediaStall = ({
   connectionState,
@@ -188,38 +176,6 @@ export const shouldRebuildWebRtcViewerOnForeground = ({
   inputDeadDespiteVideo?: boolean;
   missingViewer: boolean;
 }): boolean => missingViewer || brokenViewer || disconnectedAfterBackground || hasUnavailableState;
-
-export const shouldUseCloudflareRealtimeDesktopFanout = ({
-  captureSpeakerAudio,
-  deviceId,
-  streamId,
-  streamType,
-  viewerMicrophoneEnabled,
-}: {
-  captureSpeakerAudio: boolean;
-  deviceId?: string | null;
-  streamId?: string | null;
-  streamType: VisualStreamType;
-  viewerMicrophoneEnabled: boolean;
-}): boolean =>
-  isProviderMediaFanoutEnabled() &&
-  Boolean(deviceId?.trim() && streamId?.trim()) &&
-  streamType === 'desktop' &&
-  !captureSpeakerAudio &&
-  !viewerMicrophoneEnabled;
-
-export const shouldUseCloudflareRealtimeInputTransport = ({
-  controlPlaneEnabled,
-}: {
-  controlPlaneEnabled: boolean;
-}): boolean => isProviderMediaFanoutEnabled() && controlPlaneEnabled;
-
-export const isWebRtcViewerTransportAuthReady = ({
-  remoteRuntimeAuthReady,
-}: {
-  canUseCloudflareRealtimePublicAuth: boolean;
-  remoteRuntimeAuthReady: boolean;
-}): boolean => remoteRuntimeAuthReady;
 
 export const shouldPrimeRemoteSessionAuth = ({
   isScopedRemoteChat,

@@ -105,7 +105,7 @@ function abortable<T>(value: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 export async function readEnrolledAccountDevices(storage: FileStorageManager, signal?: AbortSignal,
-  options: { refreshOnce?: boolean; view?: DeviceRosterView } = {}): Promise<EnrolledAccountDevice[]> {
+  options: { refreshOnce?: boolean; view?: DeviceRosterView; maxAgeMs?: number } = {}): Promise<EnrolledAccountDevice[]> {
   const owner = await currentModelOwner(storage);
   followRosterChanges(storage);
   const view = options.view ?? 'full';
@@ -115,6 +115,8 @@ export async function readEnrolledAccountDevices(storage: FileStorageManager, si
   const announced = (roster: PendingRoster) => watch.live && roster.epoch === watch.epoch &&
     roster.completedAt !== undefined && Date.now() - roster.completedAt < ANNOUNCED_ROSTER_REUSE_MS;
   let entry = pendingRoster?.scope === scope && (pendingRoster.expiresAt > Date.now() || announced(pendingRoster)) &&
+    !(options.maxAgeMs !== undefined && pendingRoster.completedAt !== undefined &&
+      Date.now() - pendingRoster.completedAt >= options.maxAgeMs) &&
     !(options.refreshOnce && pendingRoster.expiresAt !== Number.POSITIVE_INFINITY &&
       Date.now() - (pendingRoster.completedAt ?? 0) >= FORCED_REFRESH_REUSE_MS) ? pendingRoster : undefined;
   if (!entry) {
