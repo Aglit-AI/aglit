@@ -47,7 +47,11 @@ export function WorkspaceTabs({ desktops, projects, active, children }: {
             title={slot <= 9 ? `${label} · Alt/Option + ${slot}` : label}
             aria-keyshortcuts={slot <= 9 ? `Alt+${slot}` : undefined}
             onClick={() => { setSetup(false); if (active !== id) open(); }}
-            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-[13px] font-medium transition-colors">
+            className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-[13px] font-medium transition-colors ${
+              group && !index && desktops.length
+                ? 'relative ml-3 before:absolute before:-left-2 before:h-[18px] before:w-px before:bg-[var(--aglit-new-chat-hairline-strong)]'
+                : ''
+            }`}>
             <Icon size={15} aria-hidden="true" /><span className="max-w-44 truncate">{label}</span>
           </button>
           );
