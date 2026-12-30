@@ -39,11 +39,44 @@ aglit tasks list --employee "$EMPLOYEE_ID" --employee-concurrency-id buildings -
 aglit tasks list --team-concurrency-id world-artists --employee-concurrency-id buildings --json
 ```
 
-Use either ID or both. Without IDs the scheduler skips these limits. IDs are case-sensitive, start with a letter or digit and accept up to 96 ASCII letters, digits, dots, underscores or hyphens. The first task sets each limit (1–256, default 1). Later tasks inherit it. A conflicting limit or a limit without its ID is rejected.
+Use either ID or both. Without IDs the scheduler skips these limits. IDs are case-sensitive, start with a letter or digit and accept up to 96 ASCII letters, digits, dots, underscores or hyphens. A missing limit on a new group means unlimited. An explicit zero stops new starts and preserves running work. A positive limit caps concurrent runs. Omitting a limit on assignment preserves an existing setting. Use `unlimited` to clear a limit explicitly. Check the current group JSON because legacy stored zeros could mean unlimited. A conflicting limit or a limit without its ID is rejected.
 
 The scheduler reserves both slots together. When capacity is full, the task can remain `active` while its run shows `paused` with a capacity reason. Let the scheduler resume that run. Resubmitting creates another task. A parked approval returns capacity and must reacquire it before continuing. A finished run frees capacity even while its output awaits review. If a device disconnects, its reservations stay held until it reconnects and reconciles its runs.
 
 `tasks groups` includes idle groups. The two list filters together select matching tasks in both groups. Without `--employee`, results span authorized employees. Check `partial` and `unavailable_owners` before assuming an empty list means no matches. Supply `--cursor` with the returned `next_cursor` for another page.
+
+### Task slot checks
+
+Use the installed Staging CLI and an authenticated caller in the registered project. Start with read-only checks.
+
+```sh
+aglit-staging employees list --capacity --json
+aglit-staging tasks groups --json
+aglit-staging tasks list --team-concurrency-id "$TEAM_GROUP" --json
+aglit-staging tasks get "$TASK_ID" --employee "$EMPLOYEE_ID" --capacity --json
+```
+
+Check all pages and unavailable owners. Compare the original run and the proposed run individually. A device can be healthy while the team group admits no work. For fresh work choose any eligible employee with verified project access, available capacity and a unique output. A temporary loan keeps the original employee and both group IDs. It cannot move an existing task to an idle teammate.
+
+#### Check the deployed contract before changing capacity
+
+1. Record the environment, API origin, installed CLI revision and running desktop revision. Match the controller's active Staging deployment receipt to the intended API package, commit, run ID and step attempt. Inspect that attempt's exit code. A previous successful command, a green build or a healthy web page cannot establish what the task slot endpoint accepts.
+2. Compare the deployed handler for `POST /teams/:teamId/task-slots` with the installed client. Trace [queue operations](../packages/types/schema/tool-schemas/employee/task_queue.yaml) through [first admission](../packages/desktop-app/api/src/services/task/first-admission.ts), the [HTTP field allowlist](../packages/public-api/src/worker/team-access-worker.ts) and [slot validation](../packages/public-api/src/worker/team-access-state.ts). Use supported scheduler operations. Never fabricate a binding or issue a claim to probe support.
+3. Check the original project chat, employee, task, run, session, groups and revision against the saved reservation. Record the proposed task's own identities and revision separately. Original must be paused for a reply with no provider or lease. The incoming run must be unstarted, attempt zero, waiting only for that group's capacity. Keep the group isolated and idle at zero during the transition.
+
+| Queue operation | Slot action | Evidence required |
+| --- | --- | --- |
+| `amend-first` | `check_isolation` followed by a guarded local update | `mode=amended`, same run and wait, exact new brief and updated revision. Use that revision for lending. |
+| `lend-first` | `lend_isolation` | `mode=lent`, exact original and target run IDs. Team stays isolated at zero with no permit issued. |
+| `restore-first` | `restore_isolation` | Exact saved loan receipt, `mode=restored`, original reservation and wait preserved. The temporary binding is retired. |
+
+Both transition actions require distinct `binding` (temporary) and `originalBinding` (home) values, each 64 lowercase hexadecimal characters. Other actions reject `originalBinding`. A successful amendment exercises only the isolation check. It cannot establish support for lending or restoring.
+
+#### Verify outcomes in the product
+
+- **Rejected or ambiguous request.** For HTTP 400 `Invalid task slot inputs`, compare field names with the deployed allowlist. For 409, recheck ownership, revision, idle state and reservation. After any failure or timeout, reconcile both runs, the exact reservation and group usage before deciding whether another action is safe. A local receipt may have been saved before the network request. The group flag alone cannot identify the holder. Preserve manual holds and never resubmit the task as a workaround.
+- **Authorized trial.** Only after a confirmed loan and separate authorization, admit one isolated slot. Verify the intended run starts on the intended employee, provider activity advances, and competing runs stay unchanged. Check the actual output on the registered source and compare its digest with the worker's copy. Track delivery, integration and user-visible verification separately.
+- **Cleanup.** Return the team limit to zero and verify zero occupied slots before restoring the original reservation. Confirm the original wait and all competing holds survived. Record the revision, operation, expected and observed states, and any missing evidence. Keep credentials and raw bindings out of reports.
 
 ## Continuation and complexity
 
