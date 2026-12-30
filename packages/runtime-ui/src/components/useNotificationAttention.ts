@@ -17,7 +17,7 @@ export type AttentionEntry =
   | { kind: 'ownership'; key: string; row: TeamInvitationsState['ownershipRequests'][number] };
 
 type TaskNotice = Extract<AttentionEntry, { kind: 'stuck' | 'review' | 'operational' }>;
-const dismissalLimit = 200;
+const dismissalLimit = 10000;
 const dismissalStorageKey = (scope: string) => 'aglit.task-notification-dismissals.v1:' + scope;
 // Keep the existing per-account dismissal format even as the queue distinguishes
 // separate stops in the same chat.
@@ -102,10 +102,11 @@ export function useNotificationAttention(
   // can decide, stopped employees, finished work to review, then requests another
   // person must decide; anything arriving later joins the end.
   const handled = useRef(new Set<string>());
-  const dismissTaskNotice = (entry: TaskNotice) => {
-    const key = taskNoticeKey(entry);
-    const keys = [...dismissed.filter(existing => existing !== key), key].slice(-dismissalLimit);
-    handled.current.add(entry.key);
+  const dismissNotices = (entries: readonly TaskNotice[]) => {
+    if (!entries.length) return;
+    const added = new Set(entries.map(taskNoticeKey));
+    const keys = [...dismissed.filter(existing => !added.has(existing)), ...added].slice(-dismissalLimit);
+    for (const entry of entries) handled.current.add(entry.key);
     setDismissalState({ scope: accountScope, keys });
     if (accountScope) {
       try {
@@ -126,6 +127,9 @@ export function useNotificationAttention(
   const visible = dismissedKeys.size === 0 ? arrived : arrived.filter(entry =>
     (entry.kind !== 'stuck' && entry.kind !== 'review' && entry.kind !== 'operational') || !dismissedKeys.has(taskNoticeKey(entry)));
   const { queue: attention, shown: onScreen } = useSteadyQueue(visible, handled, isOpen);
-  return { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenTasks,
-    dismissTaskNotice, invitations, actionCount: visible.length };
+  const dismissible = visible.filter((entry): entry is TaskNotice =>
+    entry.kind === 'review' || entry.kind === 'stuck' || entry.kind === 'operational');
+  return { dismissibleCount: dismissible.length, dismissAllNotices: () => dismissNotices(dismissible),
+    dismissTaskNotice: (entry: TaskNotice) => dismissNotices([entry]), attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenTasks,
+    invitations, actionCount: visible.length };
 }

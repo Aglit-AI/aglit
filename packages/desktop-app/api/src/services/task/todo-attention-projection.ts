@@ -1,3 +1,4 @@
+import { readAgentChatPolicy } from './agent-chat-policy';
 import { getSessionTimelineLastModified } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';
@@ -456,6 +457,7 @@ export class TodoAttentionProjection {
         }
         if (task.status === 'ready_for_review') {
           excludedSessions.add(sessionId);
+          if (readAgentChatPolicy(task)?.requireReview === false) continue;
           if (sessionId === primarySessionId && !reviewTasks.has(task.id) && !reviewBlocked(task, blockers)) {
             reviewTasks.set(task.id, task);
             reviewChats.push({ sessionId, employeeId, taskId: task.id, taskName: task.name, ticketId: task.ticketId,

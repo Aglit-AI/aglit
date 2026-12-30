@@ -1,3 +1,4 @@
+import { readAgentChatPolicy } from '../task/agent-chat-policy';
 import * as fs from 'fs';
 import { container } from 'tsyringe';
 import { AgentConfig } from '@aglit-ai/types';
@@ -69,6 +70,24 @@ export class EmployeeNotifications {
     return agent.name.trim();
   }
 
+
+  // Only routine events use this gate. Never filter approvals or requests for input.
+  private async quiet(sessionId?: string, taskId?: string): Promise<boolean> {
+    try {
+      const tasks = container.resolve(TaskService);
+      const task = taskId ? await tasks.getTaskForLifecycle(taskId)
+        : sessionId ? await tasks.resolveTaskBySessionId(sessionId) : null;
+      const policy = readAgentChatPolicy(task);
+      if (policy) return !policy.notifications;
+      // A first message can arrive before its task link has been saved.
+      if (!task && sessionId) {
+        const dir = resolveSessionPath(this.ports.storageManager, { sessionId });
+        const config = JSON.parse(await fs.promises.readFile(path.join(dir, 'session-config.json'), 'utf8'));
+        return readAgentChatPolicy(config)?.notifications === false;
+      }
+    } catch { /* Missing context preserves normal delivery. */ }
+    return false;
+  }
 
   async resolveNotificationTaskContext(sessionId: string): Promise<{
     taskId?: string;
@@ -232,6 +251,7 @@ export class EmployeeNotifications {
     employeeId: string; sessionId: string; eventId: string; createdAt: string;
     participantEmails?: readonly string[];
   }): Promise<void> {
+    if (await this.quiet(input.sessionId)) return;
     if (!this.pushNotificationService) return;
     const scope = await resolveCurrentNotificationSessionScope(this.ports.storageManager, input.employeeId, input.sessionId);
     // A membership change may announce the chat to its newly added members.
@@ -261,6 +281,7 @@ export class EmployeeNotifications {
   public async publishSessionReplyAttention(input: {
     employeeId: string; sessionId: string; eventId: string; createdAt: string; text: string;
   }): Promise<void> {
+    if (await this.quiet(input.sessionId)) return;
     if (!this.pushNotificationService || wasSessionUserCancelled(input.sessionId)) return;
     const scope = this.resolveNotificationSessionScope(input.employeeId, input.sessionId);
     const recipients = scope.allowedNotificationRecipientEmails ??
@@ -312,6 +333,7 @@ export class EmployeeNotifications {
     attentionKind: 'reply' | 'speak' = 'reply',
     replyEvent?: { id: string; createdAt: string }
   ): Promise<void> {
+    if (await this.quiet(sessionId)) return;
     console.log(
       `🔔 [EmployeeManagementService] sendSessionCompletedPushNotification called: agent=${employeeId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}, hasImageUrl=${!!imageUrl}`
     );
@@ -454,6 +476,7 @@ export class EmployeeNotifications {
     imageUrl?: string,
     evidence?: { toolExecutionId?: string; toolName?: string }
   ): Promise<void> {
+    if (await this.quiet(sessionId)) return;
     console.log(
       `🔔 [EmployeeManagementService] sendTodoCompletedPushNotification called: agent=${employeeId}, session=${sessionId}, hasImageUrl=${!!imageUrl}`
     );
@@ -530,6 +553,7 @@ export class EmployeeNotifications {
     senderName: string,
     message: string
   ): Promise<void> {
+    if (await this.quiet(sessionId)) return;
     if (!this.pushNotificationService) return;
     const accessToken = await this.getCurrentUserAccessToken();
     if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) return;
@@ -575,6 +599,7 @@ export class EmployeeNotifications {
       accessToken?: string;
     }
   ): Promise<void> {
+    if (await this.quiet(options?.sessionId, taskId)) return;
     console.log(
       `🔔 [EmployeeManagementService] sendTaskCreatedPushNotification called: agent=${employeeId}, task=${taskId}`
     );
@@ -648,6 +673,7 @@ export class EmployeeNotifications {
       attentionKind?: 'speak';
     }
   ): Promise<boolean> {
+    if (await this.quiet(options?.sessionId, taskId)) return false;
     
     if (!this.pushNotificationService) return false;
     const accessToken = options?.accessToken?.trim() || (await this.getCurrentUserAccessToken());
@@ -696,6 +722,7 @@ export class EmployeeNotifications {
     cancelledReason: string,
     cancelledType?: string
   ): Promise<void> {
+    if (await this.quiet(sessionId)) return;
     console.log(
       `🔔 [EmployeeManagementService] sendTodoCancelledPushNotification called: agent=${employeeId}, session=${sessionId}, cancelledType=${cancelledType ?? 'none'}`
     );

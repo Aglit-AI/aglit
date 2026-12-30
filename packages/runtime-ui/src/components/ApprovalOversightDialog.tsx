@@ -434,6 +434,18 @@ export function NotificationAttentionDialog({
           {selected && onRetryChecks && <button type="button" onClick={onRetryChecks}
             className="ml-1 min-h-8 px-1 font-medium underline">Check again</button>}
         </p>}
+        {attentionState.dismissibleCount > 1 && (
+          <button type="button" className="min-h-9 self-center px-3 text-sm font-medium text-[var(--aglit-color-secondary)] hover:underline disabled:opacity-50"
+            disabled={Boolean(busy || sendingReply || invitationBusy)}
+            title="Dismiss task and operational notifications on this device. Pending decisions stay visible."
+            onClick={() => {
+              attentionState.dismissAllNotices();
+              setSelectedKey(undefined);
+              attentionNotice.flash('Notifications cleared on this device. Tasks are unchanged.');
+            }}>
+            Clear notifications ({attentionState.dismissibleCount})
+          </button>
+        )}
         {selected && attention.length > 1 && <NotificationPager index={selectedIndex} total={attention.length}
           disabled={Boolean(busy || sendingReply || invitationBusy)} onNavigate={navigateRequest} />}
       </> : undefined}
