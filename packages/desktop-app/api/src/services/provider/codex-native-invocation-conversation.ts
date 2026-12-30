@@ -143,6 +143,7 @@ export class CodexNativeConversation {
       modelConnectionApiKey?: string;
       nativeAccount?: { tokens(): Promise<NativeCodexTokens> };
       cwd?: string;
+      localGuardDirectory?: string;
       guard?: CodexNativeGuard;
       nativeControlEnabled?: boolean;
       nativeMemoryTools?: boolean;
@@ -196,9 +197,12 @@ export class CodexNativeConversation {
       this.turnSubmittedAt = startedAt;
       this.reportProtocolTiming('turn-submit', 0);
     }
-    // Preserve native startup deadlines and platform timing observation.
+    // Opening a fresh synced project also reads instructions and skills over
+    // SMB. Keep its startup budget aligned with resume, never with turn/start.
+    const projectStart = method === 'thread/start' && !!this.options.localGuardDirectory;
+    const startup = projectStart || method === 'initialize' || method === 'thread/resume' || method === 'hooks/list';
     return this.rpc.request(method, params, {
-      timeoutMs: timeoutMs ?? (method === 'initialize' || method === 'thread/resume' || method === 'hooks/list' ? 120_000 : 30_000),
+      timeoutMs: timeoutMs ?? (startup ? 120_000 : 30_000),
       timeoutMessage: 'Codex native request timed out: ' + method,
     }).finally(() => {
       this.reportProtocolTiming(method, Math.round(performance.now() - startedAt));
