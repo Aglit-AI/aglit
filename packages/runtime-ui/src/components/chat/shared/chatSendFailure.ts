@@ -1,7 +1,7 @@
 import { reportSendFailure } from '../../../utils/failureLog';
 
 /**
- * A typed chat message that did not reach the device. The send path calls
+ * A typed chat message whose delivery failed or could not be confirmed. The send path calls
  * notifyChatSendFailure once; the composer of that chat shows "Not sent" with the
  * reason on the line below its input and keeps the text.
  */
@@ -10,7 +10,8 @@ export type ChatSendFailureIds = {
   employeeId?: string | null;
   deviceId?: string | null;
 };
-type Listener = (reason: string) => void;
+export const DELIVERY_UNCONFIRMED = 'Delivery unconfirmed. Check the conversation before retrying.';
+type Listener = (reason: string, unconfirmed: boolean) => void;
 
 /** Shown when a computer lets this person read a chat but refuses their message. */
 export const SEND_REFUSED_BY_ROLE_REASON =
@@ -41,11 +42,11 @@ export function classifySendRefusal(error: unknown): { status: number | null; co
 const listeners = new Map<string, Set<Listener>>();
 
 /** Logs one `[aglit-send-failed]` line. Returns false when no composer is showing that chat. */
-export function notifyChatSendFailure(ids: ChatSendFailureIds, reason: string): boolean {
+export function notifyChatSendFailure(ids: ChatSendFailureIds, reason: string, unconfirmed = false): boolean {
   const record = reportSendFailure({ ...ids, reason });
   const sessionListeners = ids.sessionId ? listeners.get(ids.sessionId) : undefined;
   if (!sessionListeners?.size) return false;
-  for (const listener of [...sessionListeners]) listener(record.reason);
+  for (const listener of [...sessionListeners]) listener(record.reason, unconfirmed);
   return true;
 }
 

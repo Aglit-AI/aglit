@@ -357,7 +357,7 @@ async function main(setup) {
       // A stopped legacy runtime can make its first npm migration here without
       // terminating active work or relying on handoff commands it predates.
       if (updates.state().automatic && updates.runtimeStopped(installation.readInstallation())) {
-        try { await updates.update(); } catch {
+        try { await updates.update({beforeDesktopStart: true}); } catch {
           if (fs.existsSync(path.join(installation.root, 'update-transaction.json')) || fs.existsSync(path.join(installation.root, 'update-activation.json'))) {
             const recovered = await updates.recoverActivation(); if (recovered.updating) throw Error('An update is still active; retry aglit ui after it finishes');
           }

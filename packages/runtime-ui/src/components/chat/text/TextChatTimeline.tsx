@@ -261,6 +261,12 @@ const defaultFormatTimestamp = (value: Date | string): string => {
   }
 };
 
+// The server may replace the optimistic id. Use the same identity for
+// deduplication, React reconciliation and scroll following.
+const userClientId = (direct: unknown, nested: unknown): string =>
+  (typeof direct === 'string' && direct.trim()) ||
+  (typeof nested === 'string' ? nested.trim() : '');
+
 export const buildTimelineItemKey = (
   sessionId: string,
   item: TextChatTimelineItem,
@@ -275,6 +281,10 @@ export const buildTimelineItemKey = (
     data.metadata && typeof data.metadata === 'object'
       ? (data.metadata as Record<string, unknown>)
       : {};
+  if (item.type === 'message' && data.role === 'user') {
+    const clientId = userClientId(data.clientMessageId, metadata.clientMessageId);
+    if (clientId) return `message-${sessionId}-user-client-${clientId}`;
+  }
   const stableIdCandidates = [
     data.id,
     data.messageId,
@@ -941,13 +951,9 @@ export function buildTimelineItems(
       let messageText = resolveContentText(displayMessage.content).trim();
       if (displayMessage.role === 'user') {
         hasSeenDisplayUserMessage = true;
-        const clientMessageId = [
-          (displayMessage as { clientMessageId?: string }).clientMessageId,
-          displayMessage.metadata?.clientMessageId,
-        ].find(
-          (candidate): candidate is string =>
-            typeof candidate === 'string' && candidate.trim().length > 0
-        )?.trim() ?? '';
+        const clientMessageId = userClientId(
+          displayMessage.clientMessageId, displayMessage.metadata?.clientMessageId
+        );
         const explicitMessageId =
           typeof (displayMessage as { id?: string }).id === 'string'
             ? ((displayMessage as { id?: string }).id ?? '').trim()
@@ -3654,7 +3660,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const liveActivity = useMemo(
     () => [
       ...(session.messages ?? []).map((message, index) => ({
-        key: `message:${message.id ?? message.clientMessageId ?? `${message.role}:${toTimestampValue(message.timestamp) ?? index}`}`,
+        key: `message:${(message.role === 'user' && userClientId(message.clientMessageId, message.metadata?.clientMessageId)) ||
+          (message.id ?? message.clientMessageId ?? `${message.role}:${toTimestampValue(message.timestamp) ?? index}`)}`,
         timestamp: toTimestampValue(message.timestamp) ?? 0,
       })),
       ...stableToolExecutions.map((tool, index) => ({

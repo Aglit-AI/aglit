@@ -46,7 +46,7 @@ import {
 } from './chatInputAttachmentUtils';
 import { resolveChatInputPlaceholder } from './chatInputPlaceholder';
 import { resolveChatInputPrimaryActionMode, shouldShowComposerVoiceAction } from './chatInputPrimaryAction';
-import { notifyChatSendFailure, subscribeChatSendFailure } from './chatSendFailure';
+import { DELIVERY_UNCONFIRMED, notifyChatSendFailure, subscribeChatSendFailure } from './chatSendFailure';
 import { useMobileChatViewport } from './useMobileChatViewport';
 import { useMobileVoiceComposerFocus } from './useMobileVoiceComposerFocus';
 
@@ -452,10 +452,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const primaryActionDisabled = primaryActionMode === 'enqueue' ? todo?.queueDisabled : followUpDisabled;
   const isSendingRef = useRef(isSending);
   isSendingRef.current = isSending;
-  const failSend = useCallback((reason: string, text: string, alreadyLogged = false) => {
+  const failSend = useCallback((reason: string, text: string, alreadyLogged = false, unconfirmed = false) => {
     clearTimeout(submitCheckTimerRef.current);
     submittedDraftRef.current = null;
-    setNotSent({ reason, text: text.trim() });
+    setNotSent({ reason, text: text.trim(), unconfirmed });
     if (alreadyLogged) return;
     // The dock and the expanded pane both mark their chat with its device and employee.
     let identity: unknown[] = [];
@@ -468,7 +468,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       deviceId: typeof identity[0] === 'string' ? identity[0] : conversation?.sessionContext?.deviceId ?? null,
       employeeId: typeof identity[1] === 'string' ? identity[1]
         : conversation?.employeeId ?? useSessionStreamingStore.getState().activeSessions[sessionId]?.employeeId ?? null,
-    }, reason);
+    }, reason, unconfirmed);
   }, [sessionId]);
   // Enter and the send button both submit through here, so they cannot disagree about
   // whether a follow-up is sent now or queued behind the running turn.
@@ -519,7 +519,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         return;
       }
       if (isSendingRef.current) {
-        setNotSent({ unconfirmed: true, reason: 'Delivery unconfirmed. Check the conversation before retrying.', text });
+        setNotSent({ unconfirmed: true, reason: DELIVERY_UNCONFIRMED, text });
         return;
       }
       failSend('This chat was not ready for the message. Try again.', text);
@@ -527,12 +527,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     submitCheckTimerRef.current = setTimeout(check, 1500);
   }, [pendingAttachments.length, failSend, onMessageChange, sessionId]);
   submitDraftRef.current = submitDraft;
-  useEffect(() => subscribeChatSendFailure(sessionId, reason => {
+  useEffect(() => subscribeChatSendFailure(sessionId, (reason, unconfirmed) => {
     const submitted = submittedDraftRef.current;
     const text = submitted?.text ?? draftRef.current.trim();
     // The send path normally restores the draft itself; never leave the input empty after a failure.
     if (submitted && !draftRef.current.trim()) onMessageChange(submitted.text);
-    failSend(reason, text, true);
+    failSend(reason, text, true, unconfirmed);
   }), [failSend, onMessageChange, sessionId]);
   useEffect(() => {
     const draft = followUpMessage.trim();
@@ -540,8 +540,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     if (submitted) {
       if (!draft) submitted.taken = true;
       else if (submitted.taken && draft === submitted.text && Date.now() - submitted.at < 60_000) {
-        // Taken, then handed back: the send failed without naming a reason.
-        failSend('The computer did not confirm the message.', submitted.text);
+        // A restored draft alone cannot tell us whether the device accepted it.
+        failSend(DELIVERY_UNCONFIRMED, submitted.text, false, true);
         return;
       }
     }

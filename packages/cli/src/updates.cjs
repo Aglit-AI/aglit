@@ -925,7 +925,12 @@ function rebindWindowsPending(prepared, installed, selected, cli, offer) {
   return {...prepared, cliVersion: cli.version, candidate: current};
 }
 
-async function update({check = false, channel, cliFirst = false} = {}) {
+async function update({check = false, channel, cliFirst = false, beforeDesktopStart = false} = {}) {
+  // Recursive Windows removal can take minutes per old runtime. Let the normal
+  // update worker collect after Desktop starts, including on registry errors.
+  const retain = beforeDesktopStart && process.platform === 'win32'
+    ? () => ({status: 'deferred', reason: 'desktop-starting'})
+    : collectSoftwareRetention;
   need(channel === undefined || channels.includes(channel), 'Update channel must be latest, embedded or staging');
   if (check) {
     const current = state(), latest = await offers(channel || current.channel);
@@ -978,12 +983,12 @@ async function update({check = false, channel, cliFirst = false} = {}) {
       });
       writeStartup();
       // The background worker restarts from the new CLI before attempting Desktop.
-      if (cliFirst) return {updated: true, version: latestCli.version, runtimeUpdated: false, softwareRetention: collectSoftwareRetention()};
+      if (cliFirst) return {updated: true, version: latestCli.version, runtimeUpdated: false, softwareRetention: retain()};
     }
     const latestRuntime = await offeredRuntime(latestCli);
     const cli = cliAvailable || latestCli.version === currentVersion ? latestCli : await manifest('@aglit-ai/cli', currentVersion);
     if (compareVersions(runtimeVersion(latestRuntime), installed.version) <= 0)
-      return {updated: cliAvailable, version: cli.version, runtimeVersion: installed.version, ...(cliAvailable ? {runtimeUpdated: false} : {}), softwareRetention: collectSoftwareRetention()};
+      return {updated: cliAvailable, version: cli.version, runtimeVersion: installed.version, ...(cliAvailable ? {runtimeUpdated: false} : {}), softwareRetention: retain()};
     // Keep automatic polling for a newer offer without cycling the same
     // failed version. An explicit update can still retry after local repair.
     const recoveryFile = path.join(installation.root, 'update-recovery.json');
@@ -1038,12 +1043,11 @@ async function update({check = false, channel, cliFirst = false} = {}) {
         });
       }, {temporaryRuntime: ['staging', 'production'].includes(installation.environment.name)});
     }
-    const result = await activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy});
+    const result = await activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy, retain});
     return cliAvailable && result.deferred ? {...result, updated: true, version: cli.version, runtimeUpdated: false} : result;
   } catch (error) {
-    // A deferred attempt (signed-out Desktop, offline registry) must still collect
-    // superseded generations; the selected, previous and pending ones stay pinned.
-    collectSoftwareRetention(); throw error;
+    // Background and explicit attempts still collect on a deferred update.
+    retain(); throw error;
   } finally {
     // An elevated (e.g. Windows OpenSSH) update must not leave Administrators-owned files.
     try { installation.restoreWindowsUserOwnership(); } finally { unlock(); }
@@ -1051,7 +1055,7 @@ async function update({check = false, channel, cliFirst = false} = {}) {
 }
 // Registry and owned local builds share the same native handoff, continuity
 // acknowledgement and rollback transaction. Local activation publishes nothing.
-async function activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy}) {
+async function activatePreparedUpdate({prepared, installed, cli, cancelled, selected, policy, retain = collectSoftwareRetention}) {
     need(!installation.isElevatedWindows(), 'The Desktop update is staged. Run aglit update from a non-elevated Windows terminal to apply it.');
     const pendingFile = path.join(installation.root, 'pending-update.json');
     const {candidate, runtime} = prepared; validatePointer(candidate);
@@ -1081,7 +1085,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       if (held) {
         return {updated: false, version: cli.version, runtimeUpdated: false, runtimeStaged: true,
           availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: running.pid,
-          stagedUpdate: stagedWaitMessage(prepared.waiting), softwareRetention: collectSoftwareRetention()};
+          stagedUpdate: stagedWaitMessage(prepared.waiting), softwareRetention: retain()};
       }
     }
     const timing = require('./update-timing.cjs')(installation.root, installed, runtime);
@@ -1126,7 +1130,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       }
       return {updated: newlyStaged, version: cli.version, runtimeUpdated: false,
         runtimeStaged: true, availableRuntimeVersion: runtime.version, activation: 'next-launch', runtimePid: original.pid,
-        ...(message ? {stagedUpdate: message} : {}), softwareRetention: collectSoftwareRetention()};
+        ...(message ? {stagedUpdate: message} : {}), softwareRetention: retain()};
     };
     try {
       cancelled();
@@ -1201,7 +1205,7 @@ async function activatePreparedUpdate({prepared, installed, cli, cancelled, sele
       let windowRestored = true;
       if (original.mode === 'headed') { try { await control(config, 'window', {mode: 'headed'}); } catch { windowRestored = false; } }
       try { fs.unlinkSync(pendingFile); fs.unlinkSync(transaction); } catch { /* Accepted runtime stays active; next start settles only metadata. */ }
-      return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: replacement.pid, windowRestored, softwareRetention: collectSoftwareRetention()};
+      return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: replacement.pid, windowRestored, softwareRetention: retain()};
     } catch (error) {
       if (accepted) return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: replacement?.pid ?? launched.pid, recoveryMetadataPending: true};
       // A candidate can be retired only through its own authenticated
