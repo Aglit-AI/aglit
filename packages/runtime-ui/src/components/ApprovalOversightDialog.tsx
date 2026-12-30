@@ -4,7 +4,7 @@ import { hasNativeNotificationAttention } from '@aglit-ai/public-api-client/brow
 import { NotificationActions, NotificationActionsContext } from './notifications/NotificationActions';
 import { buildEmployeeChatPath, isNativeApprovalPausedAction, type LiveStream, type SessionConversation, type SessionPausedAction } from '@aglit-ai/types';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Bell, ChevronLeft, ChevronRight, Inbox, PartyPopper, Rocket, Settings } from 'lucide-react';
+import { TriangleAlert, Bell, ChevronLeft, ChevronRight, Inbox, PartyPopper, Rocket, Settings } from 'lucide-react';
 import { DialogTabs } from './DialogTabs';
 import { teamUi, type TeamInvitationsState } from '../edition';
 
@@ -15,6 +15,7 @@ import { useNotificationAttention, type AttentionEntry } from './useNotification
 import { pendingApprovalItems } from '../utils/pendingApprovalGroups';
 import { CountBadge } from './CountBadge';
 import { Dialog } from './Dialog';
+import { ChatAlerts } from './notifications/ChatAlerts';
 import { NotificationUpdates } from './NotificationUpdates';
 import { notificationDataAttributes, notificationReasonLabel } from './notifications/notificationReasons';
 import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
@@ -290,7 +291,7 @@ export function NotificationAttentionDialog({
   isOpen, onClose, loading = false, phoneOnly, teamInvitations, notice, onRetryChecks, onDecision, onResolved, onTodoChatChanged, attentionState,
 }: Omit<ApprovalOversightDialogProps, 'items' | 'todoChats' | 'reviewChats'> & { attentionState: ReturnType<typeof useNotificationAttention> }) {
   const { attention, onScreen, handled, pendingActions, retryRequests, setResolved, setHiddenTasks, dismissTaskNotice, invitations, actionCount } = attentionState;
-  const [tab, setTab] = useState<'attention' | 'deploys' | 'updates' | 'settings'>('attention');
+  const [tab, setTab] = useState<'attention' | 'alerts' | 'deploys' | 'updates' | 'settings'>('attention');
   const privatePhone = isMobileNativeRuntimeView();
   const blockedPipelines = useBlockedPipelines(isOpen && !privatePhone);
   const [settingsOpened, setSettingsOpened] = useState(false);
@@ -455,10 +456,12 @@ export function NotificationAttentionDialog({
         if (value === 'settings') setSettingsOpened(true);
       }} items={[
         { id: 'attention', label: <span className="inline-flex items-center gap-2">For You <CountBadge count={actionCount} /></span>, icon: <Inbox className="h-3.5 w-3.5 shrink-0" /> },
+        { id: 'alerts', label: 'Alerts', icon: <TriangleAlert className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'deploys', label: <span className="inline-flex items-center gap-2">Releases <CountBadge count={blockedPipelines.length} /></span>, icon: <Rocket className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'updates', label: 'Updates', icon: <Bell className="h-3.5 w-3.5 shrink-0" /> },
         { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5 shrink-0" /> },
       ]}>
+      {tab === 'alerts' && <ChatAlerts onOpen={close} />}
       <div hidden={tab !== 'settings'}>
         {settingsOpened && <NotificationPreferencesSettings />}
       </div>

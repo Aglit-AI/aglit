@@ -280,6 +280,10 @@ export class EmployeeTool extends BaseTool {
         return this.createErrorResult('Choose view "all" or "current_work" when listing employee tasks.');
       const validation = validateGeneratedToolInput('p1_employee', args);
       if (!validation.ok) return this.createErrorResult('Invalid employee task discovery input');
+      if (args.swarm_until !== undefined || args.swarm_minutes !== undefined) {
+        if (args.groups_only || args.read_task || args.cursor || args.status || args.project_id || args.search || args.view)
+          throw Error('Swarm reporting accepts owner, group, time and limit filters only');
+      }
       if (args.groups_only === true) {
         if (!context?.employeeId || context.employeeTaskDelegation) throw Error('Original employee session required');
         const {listTaskGroups} = await import('../../../../task/task-slots');
@@ -293,7 +297,7 @@ export class EmployeeTool extends BaseTool {
           'search',
           'status',
           'project_id',
-          'teamConcurrencyId', 'employeeConcurrencyId',
+          'teamConcurrencyId', 'employeeConcurrencyId', 'swarm_until', 'swarm_minutes',
           'limit',
           'cursor',
           'view',

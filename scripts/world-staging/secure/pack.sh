@@ -6,8 +6,7 @@ root=$(mktemp -d "$PWD/root.XXXXXX")
 trap 'rm -rf "$root"' EXIT
 test -f "$1/server/index.mjs"
 test -z "$(find "$1" ! -type f ! -type d -print -quit)"
-shasum -a 256 -c "$src/../runtime.sha256"
-echo "bcb5d2b6662334fe1aaa75b1d04e0a7f66215bc8594b6f25e2c112c1b28dc2be  alpine.img" | shasum -a 256 -c -
+shasum -a 256 -c "$src/runtime.sha256"
 umask 022
 mkdir -p "$root"/{bin,dev,proc,sys,modules,jail/{data,game,proc,usr/bin}}
 while read -r digest pkg; do
@@ -16,12 +15,17 @@ while read -r digest pkg; do
     apk/*-dev-*.apk) continue ;;
     apk/*.apk) tar -xf "$pkg" -C "$root/jail" --exclude '.*' ;;
   esac
-done < "$src/../runtime.sha256"
+done < "$src/runtime.sha256"
 cp -R "$root/jail/lib" "$root/lib"
-for m in virtio_blk fat vfat nls_cp437 nls_iso8859-1; do
-  tar -xOf alpine.img "*/$m.ko" > "$root/modules/$m.ko"
-  test -s "$root/modules/$m.ko"
-done
+cp modules/{virtio_blk,crc16,mbcache,jbd2,ext4}.ko "$root/modules/"
+if [[ ${2:-} == initialize ]]; then
+  while read -r digest pkg; do
+    case "$pkg" in
+      packages/e2fsprogs-*.apk|packages/lib*.apk) tar -xf "$pkg" -C "$root" --exclude '.*' ;;
+    esac
+  done < "$src/runtime.sha256"
+  touch "$root/initialize"
+fi
 cp "$src/init" "$root/init"
 chmod 755 "$root/init"
 cp "$src/bridge.mjs" "$root/jail/bridge.mjs"

@@ -20,16 +20,20 @@ const options = {
   'approvals-list':['chat','json'],
   'approvals-approve':['chat','choice','reason','json'],
   'approvals-reject':['chat','reason','json'],
-  'chats-get':['employee','last','json'],
+  'chats-get':['employee','last','check','json'],
   'chats-view':['employee','chat','json'],
   'chats-stop':['employee','json'],
   'chats-wait':['any','all-employees','employee','timeout','json'],
   'chats-receipt':['employee','request-id','json'],
-  'chats-send':['qa-window','hints','hints-file','employee','chat','message','file','request-id','source-session','provider','model','reasoning-effort','json'],
+  'chats-send':['qa-window','hints','hints-file','employee','chat','message','file','request-id','source-session','provider','model','connection','account','reasoning-effort','json'],
   'tasks-queue':['name','team-concurrency-id','employee-concurrency-id','expected-updated-at','status','task','chat','run','file','source-session','cursor','search','json'],
   'tasks-place':['on-complete','on-complete-file','hints','hints-file','file','status','source-session','json'],
   'tasks-create':['on-complete','on-complete-file','hints','hints-file','employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
+  'tasks-park':['employee','source-session','team-concurrency-id','dry-run','json'],
+  'tasks-cancel':['employee','source-session','team-concurrency-id','reason','dry-run','json'],
+  'tasks-pause':['employee','source-session','json'],
+  'tasks-swarm':['minutes','until','limit','employee','team-concurrency-id','employee-concurrency-id','json'],
   'tasks-groups':['cursor','employee','team-concurrency-id','employee-concurrency-id','team-max-concurrency','employee-max-concurrency','json'],
   'tasks-assign':['employee','team-concurrency-id','employee-concurrency-id','clear-team-concurrency','clear-employee-concurrency','source-session','json'],
   'tasks-list':['team-concurrency-id','employee-concurrency-id','concurrency-key','concurrency-id','employee','search','status','limit','cursor','json'], 'tasks-get':['employee','capacity','json'],
@@ -170,6 +174,12 @@ function validate(command, argument, values) {
   if (values['source-session'] !== undefined && !uuid.test(values['source-session']))
     throw Error('Provide the original local source-session UUID.');
   if (command === 'tasks-get') id(argument,'task');
+  if (['tasks-pause','tasks-park','tasks-cancel'].includes(command)) {
+    id(values.employee,'task owner');
+    id(argument,'task');
+  }
+  if (command==='tasks-cancel' && (!values.reason?.trim() || values.reason.length>2000))
+    throw Error('Use --reason to explain the cancellation in 1–2000 characters.');
   if (['chats-get','chats-stop'].includes(command) || command === 'chats-wait' && !values.any) id(argument,'chat');
   if (values.timeout !== undefined && (!/^[0-9]+$/.test(values.timeout) || Number(values.timeout) < 1 || Number(values.timeout) > 86400))
     throw Error('--timeout must be an integer from 1 to 86400 seconds.');
@@ -183,6 +193,14 @@ function validate(command, argument, values) {
       if (!url || !['http:','https:'].includes(url.protocol) || url.username || url.password)
         throw Error('--qa-window requires an HTTP(S) URL without embedded credentials.');
     }
+    if (values.connection !== undefined && values.account !== undefined)
+      throw Error('Choose either --connection or --account.');
+    if (values.connection !== undefined && !/^(?:account|local|remote):[A-Za-z0-9._:-]{1,250}$/.test(values.connection))
+      throw Error('Use a saved --connection ID from aglit models list. Never pass a secret.');
+    if (values.account !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._+@-]{0,199}$/.test(values.account))
+      throw Error('Use a saved --account name or email, or its --connection ID.');
+    if ((values.account || values.connection) && !values.model)
+      throw Error('Specify the exact --model to use with this account.');
     if (values.model !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,199}$/.test(values.model))
       throw Error('Provide an exact --model MODEL_ID.');
     if (values.provider !== undefined && !/^[a-z0-9._-]{1,64}$/.test(values.provider))
@@ -214,7 +232,8 @@ function validate(command, argument, values) {
     if (team && personal || Boolean(personal) !== Boolean(values.employee) || values.cursor && (team || personal))
       throw Error('Select one group. Employee groups require --employee. Use --cursor only for listing all groups.');
   }
-  if (['tasks-create','tasks-list','tasks-groups','tasks-assign'].includes(command)) {
+  if (command === 'tasks-swarm') require('./swarm-report.cjs').windowOptions(values);
+  if (['tasks-create','tasks-list','tasks-swarm','tasks-park','tasks-cancel','tasks-groups','tasks-assign'].includes(command)) {
     const ids = ['team-concurrency-id','concurrency-key','concurrency-id'].filter(key => values[key] !== undefined);
     if (ids.length > 1) throw Error('Use one team concurrency ID.');
     for (const [scope,group] of [['team',values[ids[0]]],['employee',values['employee-concurrency-id']]]) {
@@ -689,12 +708,13 @@ async function managementCommand(configPath, control, command, argument, values,
       const launcher = name === 'production' ? 'aglit' : 'aglit-'+name;
       const remote = ['chats',command.slice(6),...(argument ? [argument] : []),'--employee',target];
       if (values.any) remote.push('--any');
+      if (values.check) remote.push('--check');
       if (values.last) remote.push('--last',values.last);
       if (values.timeout) remote.push('--timeout',values.timeout);
       if (command==='chats-receipt') remote.push('--request-id',values['request-id']);
       if (sending) remote.push('--file','-','--request-id',messageId);
       if (hints) remote.push('--hints','-');
-      for (const key of ['provider','model','reasoning-effort']) {
+      for (const key of ['provider','model','connection','account','reasoning-effort']) {
         if (values[key]) remote.push('--'+key,values[key]);
       }
       if (values.chat) remote.push('--chat',values.chat);
@@ -739,9 +759,11 @@ async function managementCommand(configPath, control, command, argument, values,
     if (command==='chats-receipt') return require('./chat-receipts.cjs').record(configPath,employee,values['request-id']);
     // Read on the enrolled peer directly. SSH remains the single dispatch path
     // for writes. Never retry a rejected read on another transport.
+    let includeTodos = values.check === true;
     const ownerRead = async (deviceId, action, limit, signal, page) => {
       const requestId = require('node:crypto').randomUUID();
       return unwrap(await control('remote-chat-read',{deviceId,employeeId:target,requestId,action,limit,signal,
+        includeTodos:includeTodos && !page?.message_cursor && !page?.message_offset,
         sessionId:argument,messageCursor:page?.message_cursor,messageOffset:page?.message_offset}),requestId);
     };
     if (command === 'chats-wait') return values.any
@@ -789,7 +811,7 @@ async function managementCommand(configPath, control, command, argument, values,
       let refreshedRemoteDevice = false;
       const ownerHistory = remoteGet && (await control('status')).remoteControlEnabled === false;
       if (ownerHistory && !directory.supportsOwnerChatRead) return forwardRemoteChat();
-      let compact = remoteGet;
+      let compact = remoteGet || values.check === true;
       // Bound history traversal even when many pages contain no visible assistant reply.
       const signal = AbortSignal.timeout(30000), maxPages = 20;
       const read = args => callInstalledTool(input => request({...input,signal}),employee,
@@ -803,6 +825,7 @@ async function managementCommand(configPath, control, command, argument, values,
         try {
           const result = ownerHistory ? await ownerRead(remoteDevice,'get',query.message_limit,signal,query)
             : compact ? await require('./control.cjs').control(configPath,remoteGet ? 'remote-chat-history' : 'chat-history',{
+            includeTodos:includeTodos && pagesRead === 0,
             sessionId:argument,employeeId:target,deviceId:remoteDevice,messageLimit:query.message_limit,
             messageCursor:query.message_cursor,messageOffset:query.message_offset,signal,
           }) : await read(query);
@@ -810,6 +833,13 @@ async function managementCommand(configPath, control, command, argument, values,
         }
         catch (error) {
           if (remoteGet && pagesRead === 0 && error.nativeWorkspaceUnavailable) return forwardRemoteChat();
+          // Older peers reject unknown query fields. Retry the same read on the
+          // same authorized route once, retaining the original deadline.
+          if (remoteGet && pagesRead === 0 && includeTodos && !signal.aborted &&
+              error.status === 503 && error.reason === 'peer_request_failed') {
+            includeTodos = false;
+            continue;
+          }
           if (remoteGet && pagesRead === 0 && validDeviceId && !refreshedRemoteDevice && error.status === 404) {
             refreshedRemoteDevice = true;
             const liveDevice = await resolveEmployeeDevice(call,configPath,target);
@@ -845,7 +875,7 @@ async function managementCommand(configPath, control, command, argument, values,
       if (!detail) throw Error('Selected chat history could not be verified before the read deadline.');
       const context = detail?.sessionContext ?? {};
       let summary;
-      if (!remoteGet && !signal.aborted) {
+      if (!remoteGet && !signal.aborted && !values.check) {
         try {
           const listing = await read({action:'list',employee_id:employee,limit:100});
           summary = listing.summaries?.find(row => row.id === argument);
@@ -860,7 +890,7 @@ async function managementCommand(configPath, control, command, argument, values,
         since:paused.createdAt ?? null} : null;
       const executionStatus = summary?.executionStatus ?? detail?.executionStatus ?? context.executionStatus ?? 'unknown';
       const failedTurnReason = (summary?.sessionContext ?? context).providerTurnError;
-      return {employeeId:target,sessionId:argument,title:detail?.title,
+      const result = {employeeId:target,sessionId:argument,title:detail?.title,
         executionStatus,
         ...(context.usage ? {usage:context.usage} : {}),
         // The newest reply is a model or provider failure note: surface its reason.
@@ -868,6 +898,8 @@ async function managementCommand(configPath, control, command, argument, values,
           ? String(newestAssistant.content).split('\n')[0].replace(/[\s\x00-\x1f\x7f-\x9f]+/g,' ').trim().slice(0,400) : failedTurnReason ?? null,
         waiting,todoSummary:context.todoSummary ?? null,messages:messages.slice(0,count),
         history:{truncated,reason:truncationReason,pagesRead,requestedAssistantReplies:count}};
+      if (values.check) result.check = require('./chat-check.cjs').inspectChat(result,detail);
+      return result;
     }
     if (!sending) {
       const limit = Number(values.limit ?? 20);
@@ -900,21 +932,36 @@ async function managementCommand(configPath, control, command, argument, values,
     const model = values.model;
     const reasoningEffort = values['reasoning-effort'];
     const configureChat = provider !== undefined || model !== undefined || reasoningEffort !== undefined;
-    if (model && !provider) {
+    let connectionId;
+    if (model && (!provider || values.connection || values.account)) {
       const catalog = await require('./model-connections.cjs').listModelConnections(control);
       if (catalog.selection.status === 'discovery-unavailable') throw Error('Cannot verify --model: model discovery is unavailable.');
-      // Any available account may serve the model, not only the selected default; the
-      // receiving employee then picks the connection and has the final say.
-      const providers = new Set(catalog.connections.filter(connection => connection.available)
-        .flatMap(connection => (connection.models ?? []).filter(model => model.id === values.model).map(model => model.provider)));
-      if (providers.size !== 1) throw Error('Model is unavailable or ambiguous on the available connections. See aglit models list.');
+      let candidates = catalog.connections;
+      if (values.connection || values.account) {
+        // Resolve on the receiving employee. Never pick a different login just
+        // because the requested one is offline or lacks the requested model.
+        const name = values.account?.toLowerCase();
+        candidates = candidates.filter(row => {
+          if (values.connection) return row.id === values.connection;
+          const label = row.name?.trim().toLowerCase();
+          return label === name || label?.split('@')[0] === name;
+        });
+        if (candidates.length !== 1 || !candidates[0].available)
+          throw Error('Account is unavailable or ambiguous. See aglit models list on the destination.');
+        connectionId = candidates[0].id;
+        if (!connectionId || /^local:(?:aglit-account-pool$|team-pool:)/.test(connectionId))
+          throw Error('Choose an individual account connection.');
+      }
+      const providers = new Set(candidates.filter(row => row.available)
+        .flatMap(row => (row.models ?? []).filter(m => m.id === model && (!provider || provider === m.provider)).map(m => m.provider)));
+      if (providers.size !== 1) throw Error('Model is unavailable or ambiguous for this selection. See aglit models list.');
       [provider] = providers;
     }
     const workingDirectory = !values.chat && process.env.AGLIT_CLI_CHAT_LOCAL_ONLY !== '1' ? process.cwd() : undefined;
     const initializeChat = !values.chat && (hints || configureChat || workingDirectory !== undefined || Boolean(values._forwardedSourceSessionId));
-    const applySettings = values.chat ? configureChat : reasoningEffort !== undefined;
+    const applySettings = values.chat ? configureChat : reasoningEffort !== undefined || Boolean(connectionId);
     const record=require('./chat-receipts.cjs').record;
-    const input=[values.chat||null,message,sourceSessionLabel,values.provider,model,reasoningEffort,workingDirectory,...(hints ? [hints] : [])];
+    const input=[values.chat||null,message,sourceSessionLabel,values.provider,model,reasoningEffort,workingDirectory,...(hints ? [hints] : []),...(connectionId ? [{connectionId}] : [])];
     const previous=record(configPath,employee,messageId,input);
     if(previous)return previous;
     process.stderr.write('Destination request '+messageId+'\n');
@@ -930,6 +977,7 @@ async function managementCommand(configPath, control, command, argument, values,
     }
     process.stderr.write('Chat request '+messageId+' for chat '+chatId+'\n');
     let accepted,delivery='accepted';
+    let exactConnectionConfirmed = false;
     let providerSettings;
     if (applySettings) {
       let saved = {};
@@ -944,8 +992,18 @@ async function managementCommand(configPath, control, command, argument, values,
         chatModel:model ?? (!provider || provider === saved.chatProvider ? saved.chatModel ?? null : null),
         ...(reasoningEffort !== undefined ? {reasoningEffort} : {}),
       };
-      await call('p1_chat',{action:'set_provider_settings',employee_id:employee,session_id:chatId,
+      if (connectionId) Object.assign(providerSettings, {useModelProxy:true,chatEndpointId:connectionId,requireExactConnection:true});
+      const updated = await call('p1_chat',{action:'set_provider_settings',employee_id:employee,session_id:chatId,
         provider_settings:providerSettings},40);
+      if (connectionId) {
+        const applied = updated._meta?.providerSettings ?? updated.providerSettings;
+        if (applied?.chatEndpointId !== connectionId || applied.useModelProxy !== true ||
+            applied.chatModel !== model || applied.chatProvider !== provider)
+          throw Error('Destination did not confirm the requested account and model. No message was sent.');
+        exactConnectionConfirmed = applied.requireExactConnection === true;
+        if (!exactConnectionConfirmed)
+          process.stderr.write('This runtime saved the selected connection but may rotate accounts if it becomes unavailable.\n');
+      }
     }
     // A newly initialized session has settings but no history yet. Its first
     // message must use the same queue even after setting reasoning effort.
@@ -971,7 +1029,7 @@ async function managementCommand(configPath, control, command, argument, values,
     }
     if (accepted !== chatId) throw Error('The runtime did not confirm the selected chat. Inspect the chat before retrying.');
     return record(configPath,employee,messageId,input,{employeeId:employee,sessionId:chatId,requestId:messageId,queued:true,
-      delivery,requestedModel:model,requestedProvider:provider});
+      delivery,requestedModel:model,requestedProvider:provider,...(connectionId ? {connectionId,exactConnectionConfirmed} : {})});
   }
 
   if(command==='tasks-queue'){
@@ -1020,6 +1078,31 @@ async function managementCommand(configPath, control, command, argument, values,
       return result;
     }
     if(identifiers.some(value=>value!==undefined))throw Error('Task, run and chat require isolate or unisolate.');
+    if(op==='workflow'||op==='workflow-import'){
+      if(!values.file||values.cursor||values.search||sessionId)
+        throw Error('Use --name WORKFLOW --file COORDINATOR.json without a session or page filters.');
+      const path=require('node:path');
+      const {plan,receipts}=JSON.parse(textFile(values.file,4000000));
+      if(plan?.name!==batch)throw Error('Workflow name must match the coordinator file.');
+      const workflow=require('./task-workflow.cjs');
+      workflow.validate(plan);
+      const root=path.join(path.dirname(path.dirname(configPath)),'task-workflows',employee,plan.project,plan.name);
+      const state=workflow.tick(root,plan,receipts);
+      if(op==='workflow')return state;
+      // Use the ordinary paused import path. Never start queues on a receipt.
+      const imported=[];
+      for(const item of state.batches){
+        const send=async fields=>{
+          const result=await call('p1_employee',{action:'task_queue',batch:item.batch,...fields},45);
+          if(result?.action!=='task_queue'||result.batch!==item.batch||!result.success)
+            throw Error('Unconfirmed workflow import '+item.batch);
+          return result;
+        };
+        const receipt=await require('./queue-import.cjs').importQueue([Buffer.from(item.manifest)],send);
+        imported.push({batch:item.batch,step:item.step,mode:receipt.mode});
+      }
+      return {active:state.active,accepted:state.accepted,done:state.done,imported};
+    }
     if(!['page','pause','start','once','import'].includes(op)||Boolean(values.file)!==(op==='import'))
       throw Error('Use --status import --file MANIFEST.ndjson, once, start, pause or page.');
     if(op==='start'||op==='once'){
@@ -1215,6 +1298,73 @@ async function managementCommand(configPath, control, command, argument, values,
     if (saved.systemPrompt !== text) throw Error('Soul saved response differs from persisted readback.');
     return {success:true,employeeId:args.employee_id,characters:text.length};
   }
+  if (command === 'tasks-park' || command === 'tasks-cancel') {
+    const park=command==='tasks-park', local=target===employee;
+    const desired=park?'draft':'cancelled', groups=concurrencyFields(values);
+    async function inspect(search) {
+      const page=await call('p1_employee',{action:'list_tasks',employee_id:target,search,limit:2,...groups});
+      const row=page.tasks?.[0];
+      if (page.partial || page.has_more || page.tasks?.length!==1 ||
+          row.employee_id!==target || row.kind!=='task' || !uuid.test(row.task_id) ||
+          (row.task_id!==search && row.ticket_id?.toUpperCase()!==search.toUpperCase()) ||
+          (groups.teamConcurrencyId && groups.teamConcurrencyId!==row.teamConcurrencyId))
+        throw Error('Exact task and owner could not be verified.');
+      return row;
+    }
+    const row=await inspect(argument);
+    const summary={taskId:row.task_id,ticket:row.ticket_id,employee:target,status:row.status,runState:row.run_state};
+    const idleWait=t=>t.status==='active' && t.run_is_active===false &&
+      t.run_availability==='available' && ['paused','waiting'].includes(t.run_state) &&
+      t.run_reason?.startsWith('Waiting for concurrency capacity');
+    const settled=t=>t.run_is_active===false && (['succeeded','cancelled','failed'].includes(t.run_state) ||
+      (t.run_id==null && t.run_state==null));
+    if (row.status===desired) {
+      if (!park && !settled(row)) throw Error('Task is closed but run termination is unconfirmed. Check the original owner.');
+      return {...summary,unchanged:true};
+    }
+    if (park && !idleWait(row)) throw Error('Backlog parking requires a confirmed idle capacity wait.');
+    if (!park && !['draft','paused','active'].includes(row.status))
+      throw Error('Preserve review and terminal tasks. Nothing cancelled.');
+    if (values['dry-run']) return {...summary,dryRun:true,proposed:desired};
+    if (!local) await ensureSourceSession(park?'CLI park waiting tasks':'CLI cancel task');
+    const before=await inspect(row.task_id);
+    if (before.status!==row.status || before.device_id!==row.device_id || before.run_id!==row.run_id ||
+        before.run_state!==row.run_state || (park && !idleWait(before)))
+      throw Error('Task or run changed. No mutation sent.');
+    const args={taskId:row.task_id,...(!local?{employee_id:target}:{}),
+      ...(park?{action:'update',status:'draft'}:{action:'cancel',reason:values.reason.trim()})};
+    // One mutation only. Lost acknowledgements are reconciled on the same owner.
+    let ack;
+    try { ack=await call(local?'p1_task':'p1_employee',args,60); }
+    catch (error) {
+      const after=await inspect(row.task_id).catch(()=>null);
+      if (after?.status!==desired || after.device_id!==row.device_id ||
+          (park ? after.run_is_active!==false : !settled(after)))
+        throw Error('Outcome unconfirmed. Check '+row.task_id+' on its owner before retrying. '+error.message);
+      return {...summary,status:desired,runState:after.run_state,reconciled:true,source_session_id:sessionId};
+    }
+    const after=await inspect(row.task_id);
+    if (ack?.closedOnThisComputerOnly || after.device_id!==row.device_id || after.status!==desired ||
+        (park ? after.run_is_active!==false : !settled(after)))
+      throw Error('Change not confirmed by the execution owner. Check '+row.task_id+' before retrying.');
+    return {...summary,status:desired,runState:after.run_state,source_session_id:sessionId};
+  }
+  if (command === 'tasks-pause') {
+    const local = target === employee;
+    const found = local ? await call('p1_task',{action:'get',taskId:argument})
+      : await call('p1_employee',{action:'list_tasks',employee_id:target,search:argument,read_task:true});
+    const task = local ? found.task : !found.partial && found.tasks?.length===1 && found.tasks[0].task_details;
+    if (!task?.id || (argument!==task.id && argument.toUpperCase()!==task.ticketId?.toUpperCase()))
+      throw Error('An exact task and available owner are required. Nothing paused.');
+    if (task.status==='paused') return {taskId:task.id,status:'paused',unchanged:true};
+    if (task.status!=='active') throw Error('Only an active task can be paused.');
+    if (!local) await ensureSourceSession('CLI pause one task');
+    const updated = await call(local?'p1_task':'p1_employee',{action:'update',taskId:task.id,
+      ...(!local?{employee_id:target}:{}),status:'paused'},60);
+    if (updated.task?.status!=='paused' || updated.task.id!==task.id)
+      throw Error('Pause unconfirmed. Read the task on the original owner before retrying.');
+    return {taskId:task.id,status:'paused'};
+  }
   if (command === 'tasks-assign') {
     const args = {action:'update',taskId:argument,...concurrencyFields(values),
       ...(values['clear-team-concurrency'] ? {teamConcurrencyId:null} : {}),
@@ -1249,7 +1399,7 @@ async function managementCommand(configPath, control, command, argument, values,
         });
         if (!page) return {groups:[{...group,queued:null}],partial:true,
           advisory:'Device inventory changed during queue discovery. Queue depth is unknown.'};
-        queued += page.tasks.filter(row => row.run_state === 'paused' && row.run_reason?.startsWith('Waiting for concurrency capacity')).length;
+        queued += page.tasks.filter(row => row.status === 'active' && row.run_state === 'paused' && row.run_reason?.startsWith('Waiting for concurrency capacity')).length;
         partial ||= Boolean(page.partial || page.has_more && !page.next_cursor);
         cursor = page.next_cursor;
       } while (cursor);
@@ -1259,6 +1409,7 @@ async function managementCommand(configPath, control, command, argument, values,
     if (!Array.isArray(result.groups)) throw Error('Update Aglit to list task concurrency groups.');
     return result;
   }
+  if (command === 'tasks-swarm') return require('./swarm-report.cjs').report(call,values,concurrencyFields(values));
   if (['tasks-get','tasks-list'].includes(command)) {
     if (command === 'tasks-get') {
       const found = target === employee ? await call('p1_task',{action:'get',taskId:argument})
@@ -1278,13 +1429,60 @@ async function managementCommand(configPath, control, command, argument, values,
       const unknown = groups.length < Number(Boolean(task.teamConcurrencyId))+Number(Boolean(task.employeeConcurrencyId));
       const effective = Math.min(...groups.map(g=>g.limit ?? Infinity));
       return {...result,capacity:{groups,effective:unknown?'unknown':Number.isFinite(effective)?effective:'unlimited',
-        reason:task.run_reason || task.latestRunExecution?.reason || task.waitingReason}};
+        reason:task.status==='draft'?'In Backlog':task.status==='paused'?'Task paused':
+          task.run_reason || task.latestRunExecution?.reason || task.waitingReason}};
     }
     const filters = Object.fromEntries(['search','status','cursor'].filter(key => values[key] !== undefined).map(key => [key,values[key]]));
     if (values.limit !== undefined) filters.limit = Number(values.limit);
     const groups = concurrencyFields(values);
-    if (groups.teamConcurrencyId || groups.employeeConcurrencyId)
-      return call('p1_employee',{action:'list_tasks',...(values.employee ? {employee_id:values.employee} : {}),...groups,...filters});
+    if (groups.teamConcurrencyId || groups.employeeConcurrencyId) {
+      const result = await call('p1_employee',{action:'list_tasks',...(values.employee ? {employee_id:values.employee} : {}),...groups,...filters});
+      // Old receivers reject group fields. Reconcile only a small, complete status
+      // snapshot. Summary rows on old builds can omit membership, so verify each
+      // record on its original device and check the snapshot again before use.
+      if (!filters.status || filters.cursor || result.has_more !== false || !result.partial ||
+          !result.unavailable_owners?.length || !Array.isArray(result.tasks)) return result;
+      const matches = [...result.tasks], missing = [], verified = [];
+      for (const owner of result.unavailable_owners) {
+        const key = owner.employee_id;
+        if (!uuid.test(key) || !owner.device_id || (values.employee && key !== target) ||
+            !/(teamConcurrencyId|employeeConcurrencyId) is not allowed/i.test(owner.advisory) ||
+            matches.some(row=>row.employee_id===key)) {
+          missing.push(owner);
+          continue;
+        }
+        try {
+          const read = async extra => {
+            const page = await call('p1_employee',{action:'list_tasks',employee_id:key,status:filters.status,
+              ...(filters.search ? {search:filters.search} : {}),limit:11,...extra});
+            if (page.partial!==false || page.has_more!==false || page.unavailable_owners?.length ||
+                !Array.isArray(page.tasks) || page.tasks.length>10 || page.tasks.some(row =>
+                  row.device_id!==owner.device_id || row.employee_id!==key || !row.status ||
+                  !uuid.test(row.task_id) || !row.updated_at)) throw Error('Incomplete owner snapshot');
+            return page;
+          };
+          const first = await read({}), rows = [];
+          for (const row of first.tasks) {
+            if (row.status!==filters.status) continue;
+            const detail = await read({search:row.task_id,read_task:true,limit:2});
+            const task = detail.tasks[0]?.task_details ?? detail.task;
+            if (detail.tasks.length!==1 || detail.tasks[0].task_id!==row.task_id || task?.id!==row.task_id ||
+                task.status!==row.status || Date.parse(task.updatedAt)!==row.updated_at)
+              throw Error('Task changed while checking membership');
+            if ((!groups.teamConcurrencyId || task.teamConcurrencyId===groups.teamConcurrencyId) &&
+                (!groups.employeeConcurrencyId || task.employeeConcurrencyId===groups.employeeConcurrencyId))
+              rows.push({...row,teamConcurrencyId:task.teamConcurrencyId,employeeConcurrencyId:task.employeeConcurrencyId});
+          }
+          const signature = page => JSON.stringify(page.tasks.map(t=>[t.task_id,t.status,t.updated_at,t.run_id,t.run_state,t.run_is_active]));
+          if (signature(first)!==signature(await read({})) || matches.length+rows.length>(filters.limit??50))
+            throw Error('Changed or oversized inventory');
+          matches.push(...rows);
+          verified.push({employee_id:key,device_id:owner.device_id,checked:first.tasks.filter(t=>t.status===filters.status).length});
+        } catch (error) { missing.push({...owner,compatibility_error:error.message.slice(0,160)}); }
+      }
+      return {...result,tasks:matches.sort((a,b)=>a.employee_id.localeCompare(b.employee_id)),
+        unavailable_owners:missing,partial:missing.length>0,compatibility_reads:verified};
+    }
     return values.employee && values.employee !== employee
       ? call('p1_employee',{action:'list_tasks',employee_id:values.employee,...filters})
       : call('p1_task',{action:'list',summary_only:true,...filters});
@@ -1356,13 +1554,18 @@ function format(command,value) {
       ...(row.guests ?? []).map(vm => '  '+[vm.environment,vm.name,vm.id,'on',row.device_id,'managed by',vm.managedBy,
         vm.sshAlias ? '(vm ssh '+clean(vm.sshAlias)+' --device '+clean(row.device_id)+')' : '(discovery only)'].map(clean).join(' ')),
     ])];
-  } else if (command === 'tasks-assign') lines = ['Updated assignment for '+clean(value.task?.ticketId || value.taskId || 'task')];
+  } else if (command === 'tasks-pause') lines = [(value.unchanged?'Already paused ':'Paused ')+clean(value.taskId)];
+  else if (command==='tasks-park'||command==='tasks-cancel') lines=[
+    [value.dryRun?'Preview':value.unchanged?'Unchanged':'Verified',value.ticket||value.taskId,
+      value.status,value.proposed?'→ '+value.proposed:'',value.runState].map(clean).join(' ')];
+  else if (command === 'tasks-assign') lines = ['Updated assignment for '+clean(value.task?.ticketId || value.taskId || 'task')];
   else if (command === 'tasks-groups' && value.action === 'resize_group') lines = [clean(value.id)+' limit '+(value.limit ?? 'unlimited')];
   else if (command === 'tasks-groups') lines = ['SCOPE\tID\tEMPLOYEE\tIN USE\tLIMIT\tQUEUED',...(value.groups || []).map(row =>
     [row.scope,row.id+(row.isolated?' (isolated)':''),row.employeeId || '-',row.inUse,row.limit ?? 'unlimited',row.queued === null ? 'unknown' : row.queued === undefined ? '-' : row.queued+(value.partial ? ' (partial)' : '')].map(clean).join('\t')),
     ...(value.next_cursor ? ['Next cursor: '+value.next_cursor] : [])];
+  else if (command === 'tasks-swarm') lines = require('./swarm-report.cjs').render(value,clean);
   else if (command === 'tasks-list') lines = ['TASK\tSTATUS\tEMPLOYEE\tNAME\tTEAM GROUP\tEMPLOYEE GROUP\tWAIT',...(value.tasks || []).map(row =>
-    [row.ticketId || row.ticket_id || row.id || row.task_id,row.status,row.employee_name || row.employee_id || 'local',row.name,row.teamConcurrencyId || '-',row.employeeConcurrencyId || '-',row.run_reason || row.latestRunExecution?.reason || '-'].map(clean).join('\t')),
+    [row.ticketId || row.ticket_id || row.id || row.task_id,row.status,row.employee_name || row.employee_id || 'local',row.name,row.teamConcurrencyId || '-',row.employeeConcurrencyId || '-',row.status==='active'?(row.run_reason || row.latestRunExecution?.reason || '-'):'-'].map(clean).join('\t')),
     ...(value.partial ? ['Partial task list. Check --json for unavailable owners. Update employees that reject concurrency filters.'] : [])];
   else if (command === 'tasks-get') {
     const task = value.task || value.tasks?.[0]?.task_details || value.tasks?.[0];
@@ -1390,6 +1593,7 @@ function format(command,value) {
       (value.waiting.question ? ': '+clean(value.waiting.question) : ''),
       '  Details: '+launcherName()+' approvals list --chat '+clean(value.sessionId)] : []),
     'Todos: '+(value.todoSummary ? JSON.stringify(value.todoSummary) : 'none'),
+    ...(value.check ? require('./chat-check.cjs').checkLines(value.check,clean) : []),
     ...(value.history?.truncated ? ['History truncated ('+value.history.reason+'); older replies may remain unread.'] : []),
     ...(value.messages.length ? value.messages.map(message => '\n'+message.content) : [value.history?.truncated ? 'No assistant replies read before the history limit.' : 'No assistant messages.'])];
   else if (command === 'chats-view') lines = ['Chat: '+clean(value.sessionId),'Status: '+clean(value.status),

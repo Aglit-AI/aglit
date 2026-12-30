@@ -64,7 +64,7 @@ const readProjects = (scope: string): string[] => {
   } catch { const selected = readSelectedProject(scope); return selected ? [selected] : []; }
 };
 export type SharedProject = {id: string; name: string; path: string; enabled: boolean; hidden?: boolean; kind?: string; requires_mount?: boolean; mountedPath?: string; source_device_id?: string; source_employee_id?: string; surface?: ProjectSurface};
-type ProjectContext = {employeeId?: string | null; deviceId?: string | null; teamId?: string; reviewOnly?: boolean; displayKey?: string};
+type ProjectContext = {onPickedPath?: (path: string) => void; employeeId?: string | null; deviceId?: string | null; teamId?: string; reviewOnly?: boolean; displayKey?: string};
 // The project last shown per account, computer and employee. An employee switch shows it
 // while the new connection authenticates instead of "Select project". Display only.
 const shownProjectByDisplayKey = new Map<string, string>();
@@ -98,6 +98,8 @@ const readChoice = (scope: string, reviewOnly: boolean) => ({
 });
 
 export function useNewChatProjectDirectory(scope: string, context?: ProjectContext) {
+  const onPickedPath = useRef(context?.onPickedPath);
+  onPickedPath.current = context?.onPickedPath;
   const reviewOnly = context?.reviewOnly === true;
   const account = useWebChatDockStore(state => state.accountScopeKey);
   const [selection, setSelection] = useState<{scope: string; path: string | null; projects: string[]; label?: string}>(() =>
@@ -192,6 +194,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
     rememberSurface(project, result.data && typeof result.data === 'object' && 'project_surface' in result.data
       ? result.data.project_surface as ProjectSurface | undefined : undefined, selected);
     // Only a successful explicit mount should change the default for other sessions.
+    if (intent) onPickedPath.current?.(selected);
     if (intent && !reviewOnly) saveNewChatProjectChoice(account, employeeId, project.id, project.name);
     persist(selected, recentProjects(selected, catalog.current.projects, readProjects(scope), true));
     setFailure({scope, error:''});
@@ -465,20 +468,11 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
       return;
     }
     if (!reviewOnly && project?.enabled) saveNewChatProjectChoice(account, employeeId, project.id, project.name);
+    onPickedPath.current?.(next);
     persist(next, [next, ...readProjects(scope).filter(path => pathKey(path) !== pathKey(next))].slice(0, 20));
     setFailure({scope, error: ''});
     if (catalog.current.scope !== scope || !catalog.current.projects.some(project => pathKey(project.path) === pathKey(next))) register(next, version);
   }, [scope, persist, register, identity, openShared, offerConfirmation, reviewOnly, account, employeeId]);
-  const clearDraftProject = useCallback(() => {
-    if (reviewOnly || activeIdentity.current !== identity) return;
-    revision.current++;
-    pending.current = null;
-    manualIdentity.current = null;
-    rememberedChoice.current = readChoice(scope, false);
-    setSelection(current => ({scope, path: null, projects: current.scope === scope ? current.projects : readProjects(scope)}));
-    setFailure({scope, error: ''});
-    setRefresh(value => value + 1);
-  }, [scope, identity, reviewOnly]);
   const currentLabel = selection.scope === scope ? selection.label : undefined;
   const displayKey = context?.displayKey;
   const settled = selection.scope === scope && Boolean(employeeId);
@@ -496,5 +490,6 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const projectIdToRemember = reviewOnly ? undefined : project?.id;
   const surfacePlace = path ? pathKey(path) : currentLabel ? `name:${currentLabel}` : undefined;
   const surface = surfacePlace ? surfaces.current.get(JSON.stringify([identity, surfacePlace])) ?? null : null;
-  return [path, select, projects, failure.scope === scope ? failure.error : '', label, clearDraftProject, project?.id, source, projectIdToRemember, surface] as const;
+  return [path, select, projects, failure.scope === scope ? failure.error : '', label, project?.id, source, projectIdToRemember, surface,
+    catalog.current.scope === scope ? catalog.current.projects : undefined] as const;
 }

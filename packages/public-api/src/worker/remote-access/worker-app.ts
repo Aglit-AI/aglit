@@ -1807,8 +1807,8 @@ const createProxiedRequest = async (
     targetUrlObj.pathname === `${REMOTE_API_PREFIX}/sessions`;
   const isSealedBootstrap = isBootstrapAuthRequest &&
     original.headers.get('x-aglit-bootstrap-version') === '2';
-  const isPairingChallengeRequest = isBootstrapAuthRequest && original.method === 'GET' &&
-    targetUrlObj.searchParams.get('pairDevice') === '1';
+  const isDeviceAuthRead = isBootstrapAuthRequest && original.method === 'GET' &&
+    (targetUrlObj.searchParams.get('pairDevice') === '1' || targetUrlObj.searchParams.get('devicePolicy') === '1');
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
   const originalAcceptHeader = headers.get('accept') ?? headers.get('Accept') ?? '';
   const remoteSessionCookie =
@@ -1830,7 +1830,7 @@ const createProxiedRequest = async (
     } catch { /* Opaque/encrypted request bodies are forwarded unchanged. */ }
   }
   const stripRemoteSessionHeader = options?.stripRemoteSessionHeader === true ||
-    initialKeyEnrollment || isSealedBootstrap || isPairingChallengeRequest;
+    initialKeyEnrollment || isSealedBootstrap || isDeviceAuthRead;
 
   // Remove sensitive headers so we never leak end-user credentials or cookies
   headers.delete('authorization');
@@ -2541,14 +2541,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     return authControlResponse({ authenticated: false, reason: 'encrypted_bootstrap_required' }, 426);
   }
   if (context.inputs.isAuth && c.req.method === 'GET') {
-    const pairDevice = new URL(context.inputs.canonicalUrl).searchParams.get('pairDevice') === '1';
+    const query = new URL(context.inputs.canonicalUrl).searchParams;
+    const pairDevice = query.get('pairDevice') === '1';
+    const devicePolicy = query.get('devicePolicy') === '1';
     if (context.principal.kind !== 'human') {
       return authControlResponse({ authenticated: false, requiresEmail: true, authMode: 'email' }, 401);
     }
-    if (pairDevice && !context.inputs.target.explicitDevice) {
+    if ((pairDevice || devicePolicy) && !context.inputs.target.explicitDevice) {
       return authControlResponse({ authenticated: false, reason: 'explicit_device_required' }, 400);
     }
-    if (!pairDevice) {
+    // Only the computer knows its signed policy. A discovery reply cannot authorize silent enrollment.
+    if (!pairDevice && !devicePolicy) {
       const selectedDeviceId = context.selectedDevice?.deviceId;
       return authControlResponse({
         authenticated: false,
@@ -2556,7 +2559,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         requiresKeyEnrollment: Boolean(selectedDeviceId),
         requiresApiKey: false,
         requiresEmail: false,
-        requiresTwoFactor: false,
         authMode: 'email',
         reason: selectedDeviceId ? 'key_enrollment_required' : 'device_not_found',
         ...(selectedDeviceId ? { selectedDeviceId } : {}),

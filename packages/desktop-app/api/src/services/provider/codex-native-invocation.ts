@@ -296,6 +296,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     codexHome: typeof nativeCommand.env.CODEX_HOME === 'string' ? nativeCommand.env.CODEX_HOME : undefined,
     historyHome: nativeCommand.env.AGLIT_CODEX_HISTORY_HOME ?? nativeCommand.env.CODEX_SQLITE_HOME ?? nativeCommand.env.CODEX_HOME,
     cwd: options.cwd,
+    localGuardDirectory: process.platform === 'win32' ? options.processDirectory : undefined,
     guard: options.guard,
     nativeControlEnabled: options.env.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1',
     nativeMemoryTools: memoryHarness,

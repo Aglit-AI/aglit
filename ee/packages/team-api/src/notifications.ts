@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 // Notifications to another person: only a currently accepted member of the sending computer's team.
 import { resolveVerifiedNotificationSource } from '../../../../packages/public-api/src/worker/notification-preference-policy';
 import { teamsForDevice, type TeamDefinition } from '../../../../packages/public-api/src/worker/team-access-catalog';

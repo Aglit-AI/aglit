@@ -1,4 +1,4 @@
-Copyright (c) 2024-2026 Aglit AI, Inc.
+Copyright (c) 2024-2026 Aglit Labs.
 
 Licensing layout of this repository
 ===================================
@@ -38,14 +38,14 @@ in that subdirectory.
 5. Earlier versions
    This file applies only to the versions that contain it. Nothing in it
    grants rights to an earlier version, including earlier commits in this
-   repository's history. Those versions are proprietary to Aglit AI, Inc.
+   repository's history. Those versions are proprietary to Aglit Labs.
    and stay under the terms they were distributed with, such as the "Aglit
    License". Where an earlier version has no license file, all rights are
    reserved. Third-party material keeps its own license.
 
 6. Trademarks
    None of these licenses grants rights to the Aglit(TM) name or logo, which
-   are trademarks of Aglit AI, Inc. See TRADEMARKS.md.
+   are trademarks of Aglit Labs. See TRADEMARKS.md.
 
 7. Contributions
    Contributions are accepted only under the Aglit Contributor License
@@ -56,7 +56,7 @@ Additional permission under GNU AGPL version 3 section 7: app stores
 --------------------------------------------------------------------
 
 As an additional permission under section 7 of the GNU Affero General Public
-License version 3, Aglit AI, Inc. grants you permission to convey a covered
+License version 3, Aglit Labs grants you permission to convey a covered
 work, in object code form, through an application store or similar
 distribution platform (including the Apple App Store, Google Play, the
 Microsoft Store and the Chrome Web Store) whose terms of service or usage
@@ -76,7 +76,7 @@ Restrictions imposed by the platform's terms are not "further restrictions"
 under sections 7 and 10 of the license when this permission applies. You may
 remove this additional permission from copies of the work you convey, or from
 any part of it, in which case the GNU Affero General Public License applies
-without it. Aglit AI, Inc. distributes its own store builds as copyright
+without it. Aglit Labs distributes its own store builds as copyright
 holder, including for contributions licensed to it under the Aglit
 Contributor License Agreement.
 

@@ -4502,6 +4502,7 @@ export class TaskExecutionService {
       author?: TaskContinuationAuthor;
       isMarkdown?: boolean;
       userMetadata?: TaskContinuationSender['userMetadata'];
+      automaticCompletionReport?: boolean;
     }
   ): Promise<{
     runId: string;
@@ -4862,6 +4863,22 @@ export class TaskExecutionService {
       }
     }
 
+    // Keep a metadata-only receipt for explicit task follow-ups, including
+    // live answers that never launch another run. A retry with the same
+    // client ID is one intervention. Never retry delivery for a metrics error.
+    if (!input.automaticCompletionReport) {
+      const receipt = createHash('sha256').update(JSON.stringify([
+        task.id, sessionId, input.clientMessageId || continuationId,
+      ])).digest('hex');
+      try {
+        await this.durableRuntime.appendEvent({
+          runId: activeRun.id, type: 'task.follow_up',
+          idempotencyKey: 'task.follow_up:' + receipt, payload: { delivery },
+        });
+      } catch {
+        console.warn('[TaskScheduler] Follow-up metrics unavailable');
+      }
+    }
     if (!livePausedDelivery) {
       await this.emitTaskChatReady(
         task,
@@ -6781,7 +6798,7 @@ export class TaskExecutionService {
 
     if (!(await this.canContinueAutomaticScheduling())) return;
     void deliverEmployeeCompletions(tasks, (task, input) =>
-      this.continueTaskRun(task, input).catch(error => {
+      this.continueTaskRun(task, {...input,automaticCompletionReport:true}).catch(error => {
         // The completion report is already in the origin chat's mailbox and timeline;
         // a parked origin reads it when it next runs. Not an unavailable delegation.
         if (error instanceof FollowUpNotDeliveredError) return null;

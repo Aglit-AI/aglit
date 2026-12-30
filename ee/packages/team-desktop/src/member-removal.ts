@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import type { FileStorageManager } from '../../../../packages/desktop-app/api/src/services/core/file-storage-manager';
 import { getPublicApiBaseUrl } from '../../../../packages/desktop-app/api/src/config/remote-config';

@@ -30,6 +30,56 @@ const say = text => { status.hidden = !text; status.textContent = text; };
   const path = decodeURIComponent(location.hash.slice(1)) || '/';
   page.src = path.startsWith('/') && !path.startsWith('//') && !path.startsWith('/_aglit/') ? path : '/';
   page.addEventListener('load', () => say(''), { once: true });
+  window.addEventListener('message', async event => {
+    const port = event.ports[0];
+    if (event.source !== parent || event.origin !== ${JSON.stringify(consoleOrigin)} ||
+        event.data?.type !== 'aglit-project-control' || !port) return;
+    const { operation, selector, text, code } = event.data;
+    try {
+      const win = page.contentWindow;
+      const doc = page.contentDocument;
+      if (!doc?.body || win.location.origin !== location.origin || win.location.pathname.startsWith('/_aglit/')) throw Error('Page unavailable');
+      const describe = node => ({
+        tag: node.localName, id: node.id, role: node.getAttribute('role'),
+        label: node.getAttribute('aria-label'), text: node.innerText?.slice(0, 120),
+        rect: node.getBoundingClientRect().toJSON()
+      });
+      let value;
+      if (operation === 'snapshot') {
+        value = { title: doc.title, width: win.innerWidth, height: win.innerHeight,
+          text: doc.body.innerText.slice(0, 6000),
+          controls: Array.from(doc.querySelectorAll('button,a[href],input:not([type=password]),textarea,select,[role],[contenteditable]'))
+            .filter(node => node.getClientRects().length).slice(0, 60).map(describe) };
+      } else if (operation === 'evaluate') {
+        // Run only in the project realm. The Console separately confirms each expression.
+        value = await win.eval(code);
+      } else {
+        const matches = doc.querySelectorAll(selector);
+        const node = matches[0];
+        if (matches.length !== 1 || !node.getClientRects().length || node.matches(':disabled,input[type=password],input[type=file]')) {
+          throw Error('Select one visible enabled non-sensitive element');
+        }
+        if (operation === 'inspect') {
+          const style = win.getComputedStyle(node);
+          value = { ...describe(node), display: style.display, color: style.color, font: style.font };
+        } else if (operation === 'click') {
+          node.click();
+          value = 'Click dispatched';
+        } else if (operation === 'type') {
+          if (!node.matches('textarea,input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url]') || node.readOnly) throw Error('Select an editable text field');
+          const proto = node.localName === 'textarea' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+          Object.getOwnPropertyDescriptor(proto, 'value').set.call(node, text);
+          node.dispatchEvent(new win.Event('input', { bubbles: true }));
+          node.dispatchEvent(new win.Event('change', { bubbles: true }));
+          value = 'Text entered';
+        } else throw Error('Unknown operation');
+      }
+      const result = JSON.stringify({ ok: true, value });
+      port.postMessage(result.length <= 32000 ? result : JSON.stringify({ error: 'Result too large. Narrow the query.' }));
+    } catch (error) {
+      port.postMessage(JSON.stringify({ error: String(error).slice(0, 500) }));
+    } finally { port.close(); }
+  });
   document.body.append(page);
 })().catch(error => say('The page could not start: ' + error.message));`;
 

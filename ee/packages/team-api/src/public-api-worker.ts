@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 //
 // Hosted public-api Worker entry. It registers the team edition, then serves
 // the core Worker unchanged: the same routes in the same order, and the same

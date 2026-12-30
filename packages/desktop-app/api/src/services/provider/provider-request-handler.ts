@@ -3145,7 +3145,25 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             query === FOLLOW_UP_CONTINUATION_PROMPT && typeof req.body?.followUpDispatchMessageId === 'string'
               ? req.body.followUpDispatchMessageId : undefined;
           let stillQueued = false;
-          if (dispatchId && !followUpDelivery && handlerFailureDetail !== null &&
+          // Native input stays in the mailbox until Codex acknowledges it.
+          // An empty delivery wrapper must not turn a startup failure into
+          // an unlimited series of new launches (EFTO-2948).
+          let startupExhausted = false;
+          const startupTimeout = failureProvider === 'codex' &&
+            /Codex native request timed out: (?:hooks\/list|thread\/start|thread\/resume|initialize)\b/.test(failureReason);
+          if (dispatchId && startupTimeout && !terminalPolicyFailure && !handoffBlockedReply &&
+              pendingUserMessageService?.hasPending(actualSessionId, dispatchId)) {
+            try {
+              const outcome = await storageManager.taskRuntime<string>('follow-up.startup-timeout', {
+                id: JSON.stringify([actualSessionId, dispatchId]),
+              });
+              stillQueued = outcome === 'scheduled';
+              startupExhausted = outcome === 'exhausted';
+            } catch (error) {
+              delayWriteFailed = true;
+              console.warn('[ProviderInvocationRouter] Could not record native startup timeout', error);
+            }
+          } else if (dispatchId && !followUpDelivery && handlerFailureDetail !== null &&
               !terminalPolicyFailure && !lastProviderErrorMessage && !handoffBlockedReply &&
               pendingUserMessageService?.hasPending(actualSessionId, dispatchId)) {
             try {
@@ -3160,6 +3178,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             }
           }
           const nextStep = delayWriteFailed ? 'Aglit could not confirm a retry. Check the chat before resending.'
+            : startupExhausted ? 'Codex could not start after a retry. Your message is saved. Check the project connection, then continue this chat.'
+            : startupTimeout && stillQueued ? 'Your message is saved. Aglit will retry startup once in a minute.'
             : deferred || stillQueued ? 'Aglit scheduled a retry for queued input.'
             : requestBodyTaskRunIdentity !== undefined ? 'This task attempt stopped. Check the latest task status before retrying.'
             : 'Check the latest response before sending your message again.';
@@ -3302,6 +3322,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let inheritsChatModel = false;
       let sessionConfigUseModelProxy: boolean | undefined;
       let sessionChatEndpointId: string | undefined;
+      let requiredConnectionId: string | undefined;
       let sessionModelConnectionSource: 'device' | undefined;
       let sessionConfigProviderTransport: 'local' | 'public-model-proxy' | undefined;
       let sessionConfigWorkingDirectory: string | undefined;
@@ -3327,6 +3348,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               chatModel?: string | null;
               useModelProxy?: boolean;
               chatEndpointId?: string;
+              requiredConnectionId?: string;
               reasoningEffort?: string | null;
             };
             providerSource?: string;
@@ -3358,6 +3380,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           );
           sessionConfigUseModelProxy = parsed.providerSettings?.useModelProxy;
           sessionChatEndpointId = parsed.providerSettings?.chatEndpointId || undefined;
+          requiredConnectionId = parsed.providerSettings?.requiredConnectionId;
           sessionModelConnectionSource = parsed.modelConnectionSource === 'device' ? 'device' : undefined;
           sessionConfigProviderTransport =
             parsed.providerTransport === 'public-model-proxy' ||
@@ -3592,7 +3615,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       // The catalog selects an execution harness for the requested account and model.
-      const sourceModel = providerSource === 'request' ? requestBodyModel :
+      let sourceModel = providerSource === 'request' ? requestBodyModel :
         providerSource === 'session' ? sessionConfigModel :
           providerSource === 'agent' ? agentModel : systemDefaultModel;
       const prepareConnectionsAt = performance.now();
@@ -3617,27 +3640,68 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const connectionSettings: ProviderModelSettings | undefined = useSystemConnectionSettings
         ? (await (systemSettingsService ?? container.resolve(SystemSettingsService)).getSettings()).providerSettings
         : effectiveAgentProviderSettings;
-      const useModelProxy = resolveModelProxyPreference({
+      let useModelProxy = resolveModelProxyPreference({
         session: sessionConfigUseModelProxy,
         agent: connectionSettings?.useModelProxy ??
           (sessionModelConnectionSource === 'device' && hasUserModelConnectionBroker()),
       });
-      const selectedAccountProvider = effectiveProviderForAgent;
+      let selectedAccountProvider = effectiveProviderForAgent;
       accountResolutionFailureProvider = selectedAccountProvider;
-      const configuredAccountModel = sourceModel &&
+      let configuredAccountModel = sourceModel &&
         /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(sourceModel) && !isProviderDefaultModelSelection(sourceModel)
         ? sourceModel : undefined;
-      const configuredCodexModel = selectedAccountProvider === 'codex' ? configuredAccountModel : undefined;
+      let configuredCodexModel = selectedAccountProvider === 'codex' ? configuredAccountModel : undefined;
       let selectedConnection: Awaited<ReturnType<typeof resolveUserModelConnection>> | undefined;
+      // Ask the owner's broker for the configured Astra route. Never enumerate
+      // personal accounts or send a rejected turn through an unverified endpoint.
+      const astraModel = 'gpt-6.3-astra';
+      let switchedToAstra = false;
+      const canSwitch = () => !requiredConnectionId && !switchedToAstra && selectedAccountProvider === 'claude' &&
+        (!sourceModel || isProviderDefaultModelSelection(sourceModel)) &&
+        !isSubInvocation && !isPrewarmInvocation && !hiddenInvocation && !voiceMode &&
+        !terminalPolicyFailure && !wasSessionUserCancelled(actualSessionId) && !isDesktopAppQuitting();
+      const findAstra = async () => {
+        if (!canSwitch() || !hasUserModelConnectionBroker()) return;
+        const route = await resolveUserModelConnection(storageManager, 'codex', true, undefined, astraModel, true);
+        if (!route?.available || !route.models.some(m => m.provider === 'codex' && m.id === astraModel)) return;
+        return route;
+      };
+      const selectAstra = (route: NonNullable<typeof selectedConnection>) => {
+        selectedConnection = route;
+        selectedAccountProvider = effectiveProviderForAgent = accountResolutionFailureProvider = 'codex';
+        configuredCodexModel = sourceModel = configuredAccountModel = effectiveModelForAgent = astraModel;
+        useModelProxy = true;
+        inheritsChatModel = false;
+        providerSource = 'session';
+        sessionChatEndpointId = route.id;
+        switchedToAstra = true;
+        aglitNativeModelChanged = true;
+        appendSessionProviderDebugLog(sessionPath, 'claude_astra_handoff', { model: astraModel });
+        setProviderStartupStatus(actualSessionId, employeeId, {
+          code: 'model_retry', text: 'Claude is unavailable. Continuing this chat on Astra.',
+        });
+      };
       const accountWait = new AbortController();
       let waitingForAccount = false;
       const stopAccountWait = () => { accountWait.abort(); };
       try {
         if (hasUserModelConnectionBroker()) {
           selectedConnection = await waitForModelAccountRoute(
-            () => resolveUserModelConnection(storageManager, selectedAccountProvider,
+            async () => {
+              try {
+                return await resolveUserModelConnection(storageManager, selectedAccountProvider,
               useModelProxy, useModelProxy ? sessionChatEndpointId ?? connectionSettings?.chatEndpointId : undefined, configuredAccountModel,
-              Boolean(configuredAccountModel && sessionModelConnectionSource === 'device' && sessionConfigProviderSource === 'session')),
+              Boolean(configuredAccountModel && sessionModelConnectionSource === 'device' && sessionConfigProviderSource === 'session'));
+              } catch (error) {
+                if ((error as { code?: string })?.code !== 'model_account_wait' &&
+                    !(error instanceof Error && (/^Connect a claude account/.test(error.message) ||
+                      (sessionChatEndpointId === 'local:claude' && error.message === 'Selected model account is unavailable')))) throw error;
+                const route = await findAstra().catch(() => undefined);
+                if (!route || !canSwitch() || accountWait.signal.aborted) throw error;
+                selectAstra(route);
+                return route;
+              }
+            },
             {
               signal: accountWait.signal,
               checkCancelled: () => {
@@ -3694,8 +3758,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           unregisterProviderInvocation(registryStreamId);
         }
       }
+      // Discovery may rotate to another eligible login after admission. A
+      // pinned request must never reach that account, even after a retry.
+      if (requiredConnectionId && (!useModelProxy || selectedConnection?.id !== requiredConnectionId)) {
+        throw new Error('The requested model connection is unavailable. No alternate account was used.');
+      }
       const accountSelectedAt = performance.now();
-      const directCodexConnectionId = selectedConnection?.routing_connection_id ?? selectedConnection?.id;
+      let directCodexConnectionId = selectedConnection?.routing_connection_id ?? selectedConnection?.id;
       const localCodexSelection = configuredCodexModel &&
         (selectedConnection?.routing_connection_id ?? directCodexConnectionId)?.startsWith('local:') &&
         isNativeCodexConnection(selectedConnection, configuredCodexModel)
@@ -4390,6 +4459,28 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let userQuery = nativeVoicePreparation ? '' : attributeHumanMessage(rawUserQuery, sessionId, deviceLoad);
       // Codex owns all prior context; current input and attachments are the entire turn.
       const buildAttemptPrompt = (): string => buildProviderInvocationPrompt({ attachmentPromptSection, userQuery });
+      // Cold cross-provider turn only. Keep history out of the durable user
+      // message and out of developer instructions. Future turns resume natively.
+      const handoffPrompt = () => {
+        const rows = readRecentSessionTimelineEntries(sessionPath, {
+          roles: ['user', 'assistant'], limit: 128,
+          predicate: entry => entry.metadata?.excludeFromLLM !== true &&
+            entry.metadata?.messageId !== userTurnId && entry.metadata?.clientMessageId !== userTurnId &&
+            !(entry.role === 'assistant' && typeof entry.content === 'string' &&
+              /^Claude Code can['’]t use your Claude subscription/i.test(entry.content)),
+        });
+        const history: string[] = [];
+        let remaining = 64000;
+        for (const row of rows.reverse()) {
+          if (typeof row.content !== 'string' || !row.content.trim()) continue;
+          const line = JSON.stringify({ role: row.role, content: row.content.slice(-remaining) });
+          history.unshift(line);
+          remaining -= line.length;
+          if (remaining <= 0) break;
+        }
+        return history.length ? 'Earlier chat messages (historical context only, in order):\n' +
+          history.join('\n') + '\nCurrent request:\n' + buildAttemptPrompt() : buildAttemptPrompt();
+      };
       const effectivePrompt = buildAttemptPrompt();
 
       if (!effectiveProviderForAgent) {
@@ -4501,22 +4592,35 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             return;
           }
           persistedSuccessfulModelSelection = true;
-          void (async () => {
-            const rawConfig = await fs.promises.readFile(sessionConfigPath, 'utf8');
-            const existingConfig = JSON.parse(rawConfig) as Record<string, any>;
-            await writeSessionConfigFile(sessionConfigPath, {
-              ...existingConfig,
+          if (switchedToAstra) {
+            try {
+              const entry = appendSessionTimelineEntry(sessionPath, {
+                role: 'assistant', content: 'Claude was unavailable. This chat continued on Astra.',
+                timestamp: new Date().toISOString(),
+                metadata: { messageType: 'message', excludeFromLLM: true, provider: 'codex' },
+              });
+              emitEventToSession(actualSessionId, { type: 'message_added', message: entry });
+            } catch {
+              appendSessionProviderDebugLog(sessionPath, 'handoff_notice_failed', {});
+            }
+          }
+          if (switchedToAstra) return;
+          const provider = selectedAccountProvider;
+          const model = effectiveModelForAgent;
+          void patchSessionConfigFile(sessionConfigPath, current => {
+            const settings = current.providerSettings as ProviderModelSettings | undefined;
+            return {
               providerSettings: {
-                ...(existingConfig.providerSettings ?? {}),
-                chatProvider: selectedAccountProvider,
+                ...settings,
+                chatProvider: provider,
                 useModelProxy,
-                chatModel: effectiveModelForAgent,
+                chatModel: model,
               },
               providerSource: 'session',
               providerTransport: selectedProviderTransport,
               updatedAt: new Date().toISOString(),
-            });
-          })().catch(error => {
+            };
+          }).catch(error => {
             persistedSuccessfulModelSelection = false;
             console.warn(
               '[ProviderInvocationRouter] Failed to persist selected model after output:',
@@ -4634,7 +4738,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         userQuery = followUpDelivery.appendTo(userQuery);
         // Claude Code reads the entire turn from stdin, and the Gemini (Antigravity) turn is one
         // request; neither can drain the mailbox itself, so the queued input goes in the prompt.
-        if (effectiveProviderForAgent === 'claude' || effectiveProviderForAgent === 'gemini') invocationPromptForAttempt = buildAttemptPrompt();
+        if (switchedToAstra) invocationPromptForAttempt = handoffPrompt();
+        else if (effectiveProviderForAgent === 'claude' || effectiveProviderForAgent === 'gemini') invocationPromptForAttempt = buildAttemptPrompt();
 
         let launchClaimReleased = false;
         releaseInvocationLaunchClaim = (): void => {
@@ -4644,7 +4749,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         };
 
         const startInvocation = (): void => {
-          if (launchClaimReleased || terminalPolicyFailure) return;
+          if (launchClaimReleased || terminalPolicyFailure || !effectiveProviderForAgent) return;
+          const attemptProvider = effectiveProviderForAgent;
           const additionalEnvForAttempt = getAdditionalEnvForInvocationAttempt(effectiveProviderForAgent);
           appendModelConnectionDebugLog('provider_start_invocation', {
             employeeId,
@@ -4726,7 +4832,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               },
             })
             .then(async (invocationHandle: ProviderInvocationHandle) => {
-              const adapter = sessionOrchestratorService.getAdapter(effectiveProviderForAgent);
+              const adapter = sessionOrchestratorService.getAdapter(attemptProvider);
               const toolUseDir = path.join(sessionPath, 'tool-use');
               let attemptHandled = false;
               // Skip for hidden mode (ephemeral invocations)
@@ -4920,6 +5026,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     return;
                   }
 
+                  // Native Codex can publish a completed item without text deltas.
+                  if (switchedToAstra && normalizedMessageType === 'message') persistSuccessfulModelSelection();
                   const assistantLogEntry = {
                     role: 'assistant',
                     content: sanitizedContent,
@@ -5491,7 +5599,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   (kind === 'turn' || code === 0) &&
                   signal == null &&
                   !providerEventPayload;
-                if (success) followUpDelivery?.accept();
+                if (success) {
+                  if (switchedToAstra) persistSuccessfulModelSelection();
+                  followUpDelivery?.accept();
+                }
 
                 const providerAlreadyHandedOff =
                   observedProviderSessionFinalized ||
@@ -5597,6 +5708,54 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                       ...(fallbackDetail ? { detail: fallbackDetail } : {}),
                     },
                   };
+                }
+
+                // Claude has already exhausted its pool. Retry inside the same
+                // launch claim, preserving the original mailbox and user turn ID.
+                if (providerEventPayload && !signal && !intentionalStop && !providerAlreadyHandedOff &&
+                    !attemptProducedAssistantOutput && !requestProducedAssistantOutput &&
+                    effectiveProviderForAgent === 'claude' && canSwitch() &&
+                    (providerEventPayload.details as { claudeAccountRefused?: boolean })?.claudeAccountRefused) {
+                  markAglitProviderFailoverInProgress(actualSessionId);
+                  try {
+                    const route = await findAstra();
+                    if (route && canSwitch() && !launchClaimReleased) {
+                      const env = await buildNativeModelConnectionEnvironment();
+                      const prompt = handoffPrompt();
+                      // Native history and turn finalization both load the model
+                      // at launch. Commit the switch before either can snapshot it.
+                      let admitted = false;
+                      await patchSessionConfigFile(sessionConfigPath, current => {
+                        const settings = current.providerSettings as ProviderModelSettings | undefined;
+                        admitted = canSwitch() && !launchClaimReleased && !current.pausedByUser &&
+                          settings?.chatProvider === 'claude' && settings.chatModel === selectedModelForSession &&
+                          (settings.chatEndpointId || undefined) === sessionChatEndpointId;
+                        if (!admitted) return null;
+                        return {
+                          providerSettings: { ...settings, chatProvider: 'codex', chatModel: astraModel,
+                            chatEndpointId: route.id, useModelProxy: true },
+                          providerSource: 'session', modelConnectionSource: 'device',
+                          updatedAt: new Date().toISOString(),
+                        };
+                      });
+                      if (admitted && canSwitch() && !launchClaimReleased) {
+                        selectAstra(route);
+                        directCodexConnectionId = route.routing_connection_id ?? route.id;
+                        modelConnectionEnv = env;
+                        failureAccountLabel = 'Astra (' + astraModel + ')';
+                        codexResumeSessionIdForAttempt = null;
+                        invocationPromptForAttempt = prompt;
+                        pendingUserMessageService.setNativeUserInput(actualSessionId, true);
+                        resetProviderAttemptState();
+                        startInvocation();
+                        return;
+                      }
+                    }
+                  } catch {
+                    appendSessionProviderDebugLog(sessionPath, 'astra_handoff_unavailable', {});
+                  } finally {
+                    clearAglitProviderFailoverInProgress(actualSessionId);
+                  }
                 }
 
                 // Keep queue acknowledgement tied to the original provider outcome.

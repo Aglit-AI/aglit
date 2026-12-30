@@ -27,7 +27,9 @@ Azure portal:
    Track actual signature usage during Staging builds before estimating capacity.
 4. **Grant yourself the `Artifact Signing Identity Verifier` role** on the account
    (Access control (IAM)). Without it the next step is greyed out.
-5. **Identity validation → Public Trust → Organization** for Aglit AI, Inc.
+5. **Identity validation → Public Trust → Organization** requires a verified legal entity.
+   Aglit Labs is unincorporated. Pause this step until an eligible signing identity
+   is confirmed. The examples below refer to the previous certificate subject.
    Microsoft verifies the legal entity and its documents. It **cannot be
    expedited**; community reports say it can take 7+ days, and Microsoft may email
    for more documents. The validated legal name becomes the certificate subject

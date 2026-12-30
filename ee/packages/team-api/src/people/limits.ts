@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 // Person limit: the free tier, the 30-day team trial and seats, evaluated when a person joins.
 import { edition, type TeamSummary } from '../../../../../packages/edition-spi/index.js';
 import { limitCheck, type LimitCheck } from '../../../../../packages/public-api/src/worker/edition';

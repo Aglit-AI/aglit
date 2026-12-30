@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 // Registers the self-hosted team edition, before the core server Worker loads.
 import { verifyEnvelope } from '../../../../packages/server/src/license-contract.cjs';
 import { registerSelfHostedEdition, type EditionLicenseClaims } from '../../edition/index.js';

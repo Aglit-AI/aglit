@@ -5479,7 +5479,7 @@ export const en = {
           lastUpdated: 'Version {{date}}',
           title: 'Terms of Service',
           subtitle:
-            'These Terms govern your use of Aglit AI, Inc.’s websites, customer apps and services, including managed device services.',
+            'These Terms govern your use of the websites, customer apps and services of Aglit Labs, including managed device services.',
           sections: {
             acceptance: {
               title: '1. Acceptance of Terms',
@@ -5847,7 +5847,7 @@ export const en = {
         accept: 'Accept',
       },
       footer: {
-        copyright: '© {{year}} Aglit AI',
+        copyright: '© {{year}} Aglit Labs',
         privacy: 'Privacy',
         terms: 'Terms',
       },

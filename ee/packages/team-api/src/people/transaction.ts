@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 // The people half of a team policy transaction. TeamAccessState (core) owns storage and calls these steps in order.
 import type { AbortSignal as WorkerAbortSignal, DurableObjectTransaction } from '@cloudflare/workers-types';
 import { pendingAccountStore, UserInformationService } from '../../../../../packages/public-api/src/core/services/user-information-service';

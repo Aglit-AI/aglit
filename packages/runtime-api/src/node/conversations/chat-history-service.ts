@@ -6182,6 +6182,7 @@ export interface SessionProviderSettingsPayload {
   chatProvider?: ProviderModelSettings['chatProvider'] | null;
   chatModel?: string | null;
   chatEndpointId?: string;
+  requireExactConnection?: boolean;
   useModelProxy?: boolean;
   reasoningEffort?: ProviderModelSettings['reasoningEffort'] | null;
   /** Context size at which the chat compacts; null clears it back to the provider default. */
@@ -6222,6 +6223,11 @@ export async function updateSessionProviderSettings(
       nextProviderSettings.useModelProxy = providerSettings.useModelProxy;
     }
     if (Object.prototype.hasOwnProperty.call(providerSettings, 'chatEndpointId')) {
+      // Replacing or clearing the endpoint also replaces the previous pin.
+      delete nextProviderSettings.requiredConnectionId;
+      if (providerSettings.chatEndpointId && providerSettings.requireExactConnection === true) {
+        nextProviderSettings.requiredConnectionId = providerSettings.chatEndpointId;
+      }
       if (providerSettings.chatEndpointId) {
         nextProviderSettings.chatEndpointId = providerSettings.chatEndpointId;
       } else {

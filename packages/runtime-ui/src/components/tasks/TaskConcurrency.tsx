@@ -4,7 +4,7 @@ import { executeTool, toolErrorMessage } from '../../hooks/useToolsAPI';
 type Scope = { employeeId?: string; deviceId?: string; agentName?: string };
 type Group = { id:string; employeeId?:string; limit?:number; inUse:number };
 type Row = {
-  task_id:string; ticket_id?:string; employee_id:string; device_id:string; name:string;
+  task_id:string; status:string; ticket_id?:string; employee_id:string; device_id:string; name:string;
   teamConcurrencyId?:string; employeeConcurrencyId?:string; run_state?:string; run_reason?:string;
 };
 type Page = {groups?:Group[]; tasks:Row[]; partial:boolean; next_cursor?:string; unavailable_owners?:{employee_name?:string}[]};
@@ -108,7 +108,7 @@ export function TaskConcurrency({source, employees, save}:{
         <button type="button" disabled={!id.trim()} className={button} onClick={()=>void perform(()=>resize())}>Clear limit</button>
       </form>
       <p>Both groups need space. Blank assignment fields remove that group on save. Running work keeps its slots.</p>
-      {loaded && <p>{rows.length} matching tasks · {rows.filter(r=>r.run_state==='paused' && r.run_reason?.startsWith('Waiting for concurrency capacity')).length} queued for capacity{cursor?' on loaded pages':''}</p>}
+      {loaded && <p>{rows.length} matching tasks · {rows.filter(r=>r.status==='active' && r.run_state==='paused' && r.run_reason?.startsWith('Waiting for concurrency capacity')).length} queued for capacity{cursor?' on loaded pages':''}</p>}
       {partial && <p role="status">{partial}</p>}
       {rows.map(row=>{
         const matched = groups.filter(g=>g.employeeId ? g.employeeId===row.employee_id && g.id===row.employeeConcurrencyId : g.id===row.teamConcurrencyId);
@@ -126,7 +126,8 @@ export function TaskConcurrency({source, employees, save}:{
             if(Object.keys(updates).length) void perform(async()=>{await save(row,updates); await inspect();});
           }}>
           <strong>{row.ticket_id || row.task_id} · {row.name}</strong>
-          <p>{name(row.employee_id)} · {row.run_state || 'Idle'} {row.run_reason}</p>
+          <p>{name(row.employee_id)} · {row.status==='draft'?'Backlog':row.status}
+            {row.status==='active' && <> · {row.run_state || 'Idle'} {row.run_reason}</>}</p>
           <p>Effective limit {unknown?'unknown':Number.isFinite(effective)?effective:'unlimited'}
             {matched.map(g=><span key={key(g)}> · {g.employeeId?'Employee':'Team'} {g.id} ({g.inUse} of {capacity(g.limit)})</span>)}</p>
           <div className="flex flex-wrap gap-2">

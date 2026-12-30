@@ -71,6 +71,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
     if (remoteChatHistory) {
       url = new URL('/system/native-workspace/request', endpoint);
       const query = {employeeId:fields.employeeId,includeToolExecutions:'false',messageLimit:String(fields.messageLimit)};
+      if (fields.includeTodos) query.includeTodos = 'true';
       if (fields.messageCursor) query.messageCursor = fields.messageCursor;
       else if (fields.messageOffset !== undefined) query.messageOffset = String(fields.messageOffset);
       body = {target_device_id:fields.deviceId,operation:{operationId:'getChat',
@@ -79,6 +80,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       url = new URL('/system/native-workspace/request', endpoint);
       const args = fields.action === 'list' ? {action:'list',limit:fields.limit} : {
         action:'get',session_id:fields.sessionId,include_tool_executions:false,include_full_tool_data:false,
+        ...(fields.includeTodos ? {include_todos:true} : {}),
         message_limit:fields.limit,message_cursor:fields.messageCursor,message_offset:fields.messageOffset,
       };
       body = {target_device_id:fields.deviceId, operation:{operationId:'executeAgentTool',
@@ -99,6 +101,7 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
       url.searchParams.set('employeeId',fields.employeeId);
       url.searchParams.set('compactHistory','true');
       url.searchParams.set('includeToolExecutions','false');
+      if (fields.includeTodos) url.searchParams.set('includeTodos','true');
       url.searchParams.set('messageLimit',String(fields.messageLimit));
       if (fields.messageCursor) url.searchParams.set('messageCursor',fields.messageCursor);
       else if (fields.messageOffset !== undefined) url.searchParams.set('messageOffset',String(fields.messageOffset));
@@ -132,8 +135,8 @@ function control(configPath, action, fields = {}, sdkRequest, readTimeoutMs) {
             const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
             if (rejected) {
               const reason = (remoteChatHistory || remoteChatRead || remotePipelineRead) && result?.reason;
-              throw Error(result?.error?.message || result?.message ||
-                'Native operator request rejected (HTTP '+status+(reason ? ': '+reason : '')+').');
+              throw Object.assign(Error(result?.error?.message || result?.message ||
+                'Native operator request rejected (HTTP '+status+(reason ? ': '+reason : '')+').'), {reason});
             }
             if (remotePipelineRead) {
               if (!Number.isInteger(result?.status) || typeof result.bodyBase64 !== 'string')

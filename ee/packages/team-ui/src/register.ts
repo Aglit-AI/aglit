@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 Aglit AI, Inc. Licensed under the Aglit Enterprise License (ee/LICENSE).
+// Copyright (c) 2024-2026 Aglit Labs. Licensed under the Aglit Enterprise License (ee/LICENSE).
 import type { TeamUiExtension } from '../../../../packages/runtime-ui/src/edition';
 import { mountTeamInviteLink } from './invite-link';
 import { memberSessions } from './member-sessions';

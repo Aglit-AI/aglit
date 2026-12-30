@@ -1,6 +1,6 @@
 # `@aglit-ai/sdk`
 
-SDK for building against the Aglit AI desktop API and tool runtime. The SDK is licensed under the [Apache License 2.0](./LICENSE), which permits commercial use, modification and redistribution. The Aglit name and logo are trademarks of Aglit AI, Inc. and are not covered by that license.
+SDK for building against the Aglit AI desktop API and tool runtime. The SDK is licensed under the [Apache License 2.0](./LICENSE), which permits commercial use, modification and redistribution. The Aglit name and logo are trademarks of Aglit Labs and are not covered by that license.
 
 - Requires Aglit running on the same computer
 - JSON-RPC tool executor over local IPC with a required `x_aglit_ai_tool_reason`

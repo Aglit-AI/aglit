@@ -10,6 +10,7 @@ import { EmployeeManagementService } from '../services/agent/employee-management
 import { checkTeamEmailAccess } from '../services/auth/team-email-access';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { folderSync } from '../services/devices/folder-sync-service';
+import { exchangeProjectControl } from '../services/provider/project-page-control';
 import { localPageId, localPagePort, readProjectSurface, surfaceUrls } from '../services/provider/project-surface';
 import { currentModelOwner } from '../services/provider/user-model-connections';
 import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
@@ -87,8 +88,12 @@ export function createProjectPagesRouter(): Router {
       return res.status(400).json({ error: 'Invalid project page request' });
     }
     let input: ReturnType<typeof validatePrivateSiteRequest>;
+    let control: unknown;
     try {
-      input = validatePrivateSiteRequest(remote.decryptedBody ?? req.body);
+      const body = { ...(remote.decryptedBody ?? req.body) };
+      control = body.control;
+      delete body.control;
+      input = validatePrivateSiteRequest(body);
       if (!['GET', 'HEAD'].includes(input.method)) throw Error('Project pages are read only');
     } catch { return res.status(400).json({ error: 'Invalid project page request' }); }
     const refuse = (status: number, error: string, reason: string) => {
@@ -109,6 +114,19 @@ export function createProjectPagesRouter(): Router {
       const surface = directory ? await readProjectSurface(directory) : null;
       const port = surface ? surfaceUrls(surface).map(localPagePort).find(value => value !== null) : undefined;
       if (!port) return refuse(403, 'This page is not available on this computer.', directory ? 'no localhost page configured' : 'no access or not the source computer');
+      // Only the outer Console can send control. The file relay copies method, path and headers only.
+      if (control !== undefined) {
+        const owner = await currentModelOwner(container.resolve(FileStorageManager));
+        if (email !== owner.email || input.path !== '/' || input.method !== 'HEAD') {
+          return res.status(403).json({ error: 'Owner viewer required' });
+        }
+        try {
+          const command = await exchangeProjectControl(employeeId, pageId, control);
+          return res.json({ status: 200, headers: {}, bodyBase64: Buffer.from(JSON.stringify(command)).toString('base64') });
+        } catch {
+          return res.status(409).json({ error: 'Invalid or conflicting project viewer' });
+        }
+      }
       const answer = await readLocalPage(port, input, cancellation.signal);
       if (!answer) return refuse(403, 'The project server must send "Aglit-Page: allow".', `port ${port} did not opt in`);
       return res.json(answer);

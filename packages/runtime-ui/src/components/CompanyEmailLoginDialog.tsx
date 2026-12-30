@@ -28,7 +28,7 @@ import {
 import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 
-const DEFAULT_REMOTE_COMPANY_NAME = 'Aglit AI';
+const DEFAULT_REMOTE_COMPANY_NAME = 'Aglit Labs';
 const DEFAULT_REMOTE_COMPANY_LOGO_SRC = '/logo-icon.png';
 
 type NativeEmailSignIn = (input: { email: string; code?: string; signupDeclaration?: string } | null) =>

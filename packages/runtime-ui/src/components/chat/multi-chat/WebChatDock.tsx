@@ -198,7 +198,7 @@ function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, s
 }
 
 const SAVED_CHAT_STATUS_MESSAGES: Record<SavedDockChatStatus, string> = {
-  offline: 'Device offline. Reconnecting…',
+  retrying: 'Still trying to load this chat…',
   'no-access': 'You no longer have access to this chat.',
   'other-computer': OTHER_COMPUTER_MESSAGE,
   deleted: 'This chat was deleted.',

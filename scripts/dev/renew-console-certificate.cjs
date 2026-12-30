@@ -34,6 +34,7 @@ async function refreshConsoleCertificate(mode,gateway){
  if(!gateway.consoleCertFile&&!gateway.consoleKeyFile)return null;
  if(!['--check','--renew'].includes(mode)||gateway.consoleCertFile!==certFile||gateway.consoleKeyFile!==keyFile)throw Error('Original Console renewal binding required');
  owner(root,true);owner(directory,true);const current=pair(certFile,keyFile);
+ if(gateway.version===3&&fs.existsSync(worldCert))renewWorld(mode,gateway);
  if(mode==='--check'||!current.due)return {action:mode==='--check'?'check':'not-due',...current};
  const lease=path.join(directory,'renewal.lock');fs.mkdirSync(lease,{mode:0o700});
  const before={};for(const name of ['dev.aglit.ai','staging.aglit.ai','console.aglit.app',...domains])before[name]=await leaf(name);
@@ -61,3 +62,64 @@ async function refreshConsoleCertificate(mode,gateway){
 }
 module.exports={refreshConsoleCertificate};
 
+
+// Separate leaf, same ACME account and transient DNS-01 validation as Console.
+// Only the original Dev gateway with a locally provisioned leaf renews it.
+const worldDomain='world.dev.aglit.ai';
+const worldCert=path.join(directory,'world-dev.crt'),worldKey=path.join(directory,'world-dev.key');
+function worldPair(cert=worldCert,key=worldKey){
+ owner(root,true);owner(directory,true);owner(cert);owner(key);
+ const leaf=new crypto.X509Certificate(fs.readFileSync(cert));
+ if(leaf.subjectAltName!=='DNS:'+worldDomain||!leaf.checkPrivateKey(crypto.createPrivateKey(fs.readFileSync(key)))||
+    !(Date.parse(leaf.validFrom)<=Date.now()&&Number.isFinite(Date.parse(leaf.validTo))))throw Error('Invalid World Dev pair');
+ return {expires:Date.parse(leaf.validTo),due:Date.parse(leaf.validTo)-Date.now()<=30*86400000};
+}
+// This host-only certificate never enters the DNS renewal job.
+const localCert=path.join(directory,'world-tailnet.crt'),localKey=path.join(directory,'world-tailnet.key');
+function worldContext(){
+ const [cert,key]=fs.existsSync(localCert)?[localCert,localKey]:[worldCert,worldKey];
+ const info=worldPair(cert,key);
+ if(info.expires<=Date.now())throw Error('Expired World Dev pair');
+ return tls.createSecureContext({cert:fs.readFileSync(cert),key:fs.readFileSync(key),minVersion:'TLSv1.2'});
+}
+function renewWorld(mode,gateway){
+ if(gateway.version!==3||gateway.tlsPort!==58443||gateway.consoleCertFile!==certFile||gateway.consoleKeyFile!==keyFile)
+   throw Error('Original Dev gateway required');
+ const first=mode==='--issue-world-dev';
+ if(!first&&!fs.existsSync(worldCert))return;
+ owner(root,true);owner(directory,true);
+ if(first&&(fs.existsSync(worldCert)||fs.existsSync(worldKey)))throw Error('Already provisioned');
+ const current=first?null:worldPair();
+ if(!first&&(mode!=='--renew'||!current.due))return;
+ const token=path.join(root,'cloudflare-dns-token');owner(token);
+ const lease=path.join(directory,'renewal.lock');
+ fs.mkdirSync(lease,{mode:0o700});
+ if(!first){
+   fs.copyFileSync(worldCert,path.join(lease,'world-dev.crt'));
+   fs.copyFileSync(worldKey,path.join(lease,'world-dev.key'));
+ }
+ run(['/opt/homebrew/bin/lego','--log.level','error','run','--path',path.join(root,'lego'),'--email','allen@aglit.ai','--server','letsencrypt','--key-type','RSA2048','--cert.name','world-dev','--domains',worldDomain,'--dns','cloudflare','--dns.resolvers','1.1.1.1:53','--ari-disable'],
+  {env:{HOME:os.homedir(),PATH:'/opt/homebrew/bin:/usr/bin:/bin',CF_DNS_API_TOKEN_FILE:token}});
+ const vendor=path.join(root,'lego/certificates');
+ const cert=path.join(vendor,'world-dev.crt'),key=path.join(vendor,'world-dev.key');
+ const next=worldPair(cert,key);
+ if(next.due||next.expires<=(current?.expires||0))throw Error('World Dev renewal validation failed');
+ try{
+   replace(worldKey,fs.readFileSync(key));replace(worldCert,fs.readFileSync(cert));
+   worldContext();
+ }catch(error){
+   if(current){replace(worldKey,fs.readFileSync(path.join(lease,'world-dev.key')));replace(worldCert,fs.readFileSync(path.join(lease,'world-dev.crt')));}
+   throw error;
+ }
+ fs.renameSync(lease,path.join(directory,'world-renewed-'+Date.now()));
+ return {name:worldDomain,expiresAt:new Date(next.expires).toISOString()};
+}
+if(require.main===module){
+ if(process.argv.length!==3||process.argv[2]!=='--issue-world-dev')throw Error('Expected --issue-world-dev');
+ const filename=path.join(root,'..','gateway.json');owner(filename);
+ const cfg=JSON.parse(fs.readFileSync(filename,'utf8'));
+ pair(certFile,keyFile);
+ console.log(JSON.stringify(renewWorld(process.argv[2],cfg)));
+}
+module.exports.worldContext=worldContext;
+module.exports.worldAvailable=()=>fs.existsSync(localCert)||fs.existsSync(worldCert);

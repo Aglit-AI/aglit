@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronLeft, Copy, ExternalLink, Maximize, Minimize, Monitor, RotateCw, Shapes, X } from 'lucide-react';
 import type { ProjectSurface } from '@aglit-ai/types';
+import { useProjectControl } from './useProjectControl';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { isLocalPage, localPageFrameUrl, localPageOrigin, useProjectPageRelay } from './projectPageRelay';
 
@@ -59,8 +60,9 @@ const barButton = 'inline-flex h-8 w-8 shrink-0 items-center justify-center roun
  * Device is the shared computer: one screen everyone sees. Project is the product itself,
  * running in this viewer's own browser.
  */
-export function ProjectSurfacePane({ surface, view, onViewChange, onBack, floating = false, expanded, onExpandedChange }: {
+export function ProjectSurfacePane({ surface, controlSession, view, onViewChange, onBack, floating = false, expanded, onExpandedChange }: {
   surface: ProjectSurface;
+  controlSession?: string;
   view: StreamPaneView;
   onViewChange(view: StreamPaneView): void;
   onBack?: () => void;
@@ -76,6 +78,7 @@ export function ProjectSurfacePane({ surface, view, onViewChange, onBack, floati
   if (showProject && !opened) setOpened(true);
   const [reload, setReload] = useState(0);
   const [loaded, setLoaded] = useState('');
+  const [reviewControl, setReviewControl] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const bar = useRef<HTMLDivElement>(null);
 
@@ -90,6 +93,7 @@ export function ProjectSurfacePane({ surface, view, onViewChange, onBack, floati
   const isLocal = isLocalPage(page);
   const frameUrl = isLocal ? localPageFrameUrl(surface.local, page) ?? undefined : page;
   useProjectPageRelay(frame, isLocal ? surface.local : undefined);
+  const control = useProjectControl(frame, showProject && isLocal ? surface.local : undefined, controlSession, `${page}:${reload}`);
   const [copy, setCopy] = useState<{ page: string; ok: boolean } | null>(null);
   const copyResult = copy?.page === page ? copy : null;
   const copyLabel = !copyResult ? 'Copy link' : copyResult.ok ? 'Link copied' : 'Could not copy the link';
@@ -137,6 +141,12 @@ export function ProjectSurfacePane({ surface, view, onViewChange, onBack, floati
           </button>)}
       </div>
       {showProject && <>
+        {control.available && <button type="button" aria-pressed={control.enabled}
+          className={`pointer-events-auto shrink-0 rounded-lg px-2 py-2 text-xs font-medium ${control.enabled ? 'bg-amber-300 text-black' : 'bg-white/10 text-white'}`}
+          title="Allow this chat to read, click and edit the project page"
+          onClick={() => control.enabled ? control.toggle() : setReviewControl(true)}>
+          {control.enabled ? 'Stop control' : control.failed ? 'Retry control' : 'Agent control'}
+        </button>}
         {environments.length > 1 && <div className="relative flex shrink-0 items-center">
           <span aria-hidden="true" className={`pointer-events-none absolute left-2.5 h-1.5 w-1.5 rounded-full ${ENVIRONMENT_DOTS[environments.find(entry => entry.url === page)?.id ?? ''] ?? ''}`} />
           <select value={environments.find(entry => entry.url === page)?.id} aria-label="Environment" title="Environment"
@@ -179,8 +189,23 @@ export function ProjectSurfacePane({ surface, view, onViewChange, onBack, floati
         </>}
       </>}
     </div>
+    {control.enabled && control.review && <div role="group" aria-label="JavaScript permission"
+      className="relative z-40 bg-[#252525] p-3 text-sm text-white">
+      Run this JavaScript with your project account? It can read private data and make changes.
+      <pre dir="ltr" className="my-2 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-black p-2">{control.review.code}</pre>
+      <button type="button" className="rounded-lg px-3 py-2" onClick={() => control.review?.decide(false)}>Decline</button>
+      <button type="button" className="rounded-lg bg-white px-3 py-2 text-black"
+        onClick={() => control.review?.decide(true)}>Run once</button>
+    </div>}
+    {control.available && reviewControl && <div role="group" aria-label="Allow agent control"
+      className="relative z-40 flex flex-wrap items-center gap-2 bg-[#252525] px-3 py-2 text-sm text-white">
+      <span className="flex-1">Allow this chat to read, click and type on {surface.title}? Actions can change your data.</span>
+      <button type="button" className="rounded-lg px-3 py-2" onClick={() => setReviewControl(false)}>Cancel</button>
+      <button type="button" className="rounded-lg bg-white px-3 py-2 text-black"
+        onClick={() => { setReviewControl(false); control.toggle(); }}>Allow this view</button>
+    </div>}
     {showProject && loaded !== `${page}:${reload}` && <p role="status"
-      className="pointer-events-none absolute inset-x-0 top-1/2 z-10 text-center text-sm text-[#a3a3a3]">Loading {surface.title}…</p>}
+      className={surface.title === 'World' ? 'sr-only' : 'pointer-events-none absolute inset-x-0 top-1/2 z-10 text-center text-sm text-[#a3a3a3]'}>Loading {surface.title}…</p>}
     {opened && <iframe ref={frame} key={`${page}:${reload}`} src={frameUrl} title={surface.title}
       hidden={!showProject}
       onLoad={() => setLoaded(`${page}:${reload}`)}

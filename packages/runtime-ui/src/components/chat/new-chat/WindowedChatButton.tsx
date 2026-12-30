@@ -1,5 +1,4 @@
 import { normalizeExamplePhraseList } from '@aglit-ai/types';
-import { MessageSquare } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
@@ -9,20 +8,22 @@ import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { type MiniChatDescriptor, useWebChatDockStore } from '../../../stores/webChatDockStore';
 
+import { saveChatModelSelection, type ChatModelPickerProps } from '../shared/ChatModelPicker';
+
 const defaultChatExamples = [
   'What can you help me with?',
   'Help me plan my next steps.',
   'Help me think through a problem.',
 ];
 
-/** Opens a new windowed chat for the employee and device; shared by the composer and stream toolbar. */
+/** Opens a new windowed chat for the employee and device; shared by the header and employee picker. */
 export function useOpenWindowedChat(employeeId?: string | null, deviceId?: string | null) {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const { error: showError } = useToast();
 
   const openChatFor = async (employeeId?: string | null, deviceId?: string | null, name?: string,
-    source?: MiniChatDescriptor
+    source?: MiniChatDescriptor, workingDirectory?: string, model?: ChatModelPickerProps['value']
   ) => {
     const targetEmployeeId = employeeId?.trim();
     if (!targetEmployeeId || pending.current || !isFloatingChatViewport(window)) return;
@@ -37,6 +38,7 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
         userInitiated: true,
         autoApproveTools: false,
         focus: false,
+        ...(workingDirectory ? { workingDirectory } : {}),
       });
       const sessionId = result.sessionId?.trim();
       if (!result.success || !sessionId) throw new Error(result.error || 'Could not open a chat.');
@@ -50,6 +52,9 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
       const agent = useAgentStore.getState().agents.find(candidate => candidate.id === ownerId);
       const configuredExamples = normalizeExamplePhraseList(scopedContext?.resolvedAgentExamplePhrases ?? agent?.examplePhrases);
       if (ownerId !== targetEmployeeId) throw new Error('Could not open the selected employee’s chat.');
+      if (workingDirectory && model && (model.chatModel || model.chatEndpointId || model.reasoningEffort))
+        await saveChatModelSelection(ownerId, deviceId, sessionId, model);
+      if (dock.accountScopeKey !== useWebChatDockStore.getState().accountScopeKey) return;
       const next: MiniChatDescriptor = {
         sessionId,
         isNewWindow: true,
@@ -62,9 +67,9 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
         returnView,
       };
       // Check again after the request. The original may have been closed or used meanwhile.
-      const original = source && dock.chats.find(chat => chat.sessionId === source.sessionId &&
+      const original = source && useWebChatDockStore.getState().chats.find(chat => chat.sessionId === source.sessionId &&
         chat.employeeId === source.employeeId && chat.deviceId === source.deviceId);
-      if (source && !original) return;
+      if (source && (!original || (workingDirectory && !original.isNewWindow))) return;
       if (original?.isNewWindow) dock.replaceChat(original, next);
       else dock.openChat(next, { highlight: true });
     } catch (error) {
@@ -78,26 +83,17 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
   return { openChat: () => openChatFor(employeeId, deviceId), openChatFor, busy };
 }
 
-export function WindowedChatButton({
-  employeeId,
-  deviceId,
-  className = '',
-}: {
-  employeeId?: string | null;
-  deviceId?: string | null;
-  className?: string;
-}) {
-  const { openChat, busy } = useOpenWindowedChat(employeeId, deviceId);
-  return (
-    <button
-      type="button"
-      onClick={() => { void openChat(); }}
-      disabled={busy || !employeeId?.trim()}
-      aria-busy={busy}
-      className={`${className} inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm transition hover:bg-neutral-50 disabled:opacity-60 sm:h-10`}
-    >
-      <MessageSquare className="h-4 w-4" aria-hidden="true" />
-      Chat
-    </button>
-  );
+export function useNewChatAction(
+  employeeId: string | null | undefined,
+  deviceId: string | null | undefined,
+  openPage: () => void
+) {
+  const { openChat } = useOpenWindowedChat(employeeId, deviceId);
+  return () => {
+    if (typeof window !== 'undefined' && isFloatingChatViewport(window) && employeeId?.trim()) {
+      void openChat();
+    } else {
+      openPage();
+    }
+  };
 }

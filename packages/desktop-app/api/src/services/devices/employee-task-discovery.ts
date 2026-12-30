@@ -23,9 +23,10 @@ export const privateToolData = (result: any): any => {
  * No company pack, reporting-line ACL or second task RPC protocol. */
 export async function listEmployeeTasks(args: Record<string, unknown>, context?: ToolExecutionContext) {
   if (!context?.employeeId || context.employeeTaskDelegation) throw Error('Original employee session required');
-  const allowed = new Set(['action','employee_id','search','status','project_id','teamConcurrencyId','employeeConcurrencyId','limit','cursor','view','read_task',
+  const allowed = new Set(['action','employee_id','search','status','project_id','teamConcurrencyId','employeeConcurrencyId','limit','cursor','view','read_task','swarm_until','swarm_minutes',
     'x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image']);
   if (Object.keys(args).some(key => !allowed.has(key))) throw Error('Unknown employee discovery input');
+  const reporting = args.swarm_until !== undefined || args.swarm_minutes !== undefined;
   const current = args.view === 'current_work';
   if (args.view !== undefined && args.view !== 'all' && !current)
     throw Error('Choose view "all" or "current_work" when listing employee tasks.');
@@ -76,7 +77,7 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
     context.abortSignal?.throwIfAborted();
     const deadline = AbortSignal.timeout(TASK_READ_TIMEOUT_MS);
     const ownerContext = { ...context, abortSignal: context.abortSignal ? AbortSignal.any([context.abortSignal, deadline]) : deadline };
-    const query: any = Object.fromEntries(['search','status','project_id','teamConcurrencyId','employeeConcurrencyId'].filter(k => args[k] !== undefined).map(k => [k,args[k]]));
+    const query: any = Object.fromEntries(['search','status','project_id','teamConcurrencyId','employeeConcurrencyId','swarm_until','swarm_minutes'].filter(k => args[k] !== undefined).map(k => [k,args[k]]));
     query.limit = ownerLimit;
     if (ownerCursor) query.cursor = ownerCursor;
     if (readDetails) query.details = true;
@@ -84,9 +85,16 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
     let page: any;
     if (owner.local) page = await storage.queryTaskDiscovery({ employeeId: owner.employeeId, authorizedEmployeeIds: [owner.employeeId], query });
     else {
-      const input: any = { action:'list', summary_only:true, ...Object.fromEntries(['search','status','project_id','teamConcurrencyId','employeeConcurrencyId','limit','cursor'].filter(k => query[k] !== undefined).map(k => [k,query[k]])),
+      const input: any = { action:'list', summary_only:true, ...Object.fromEntries(['search','status','project_id','teamConcurrencyId','employeeConcurrencyId','limit','cursor','swarm_until','swarm_minutes'].filter(k => query[k] !== undefined).map(k => [k,query[k]])),
         ...(current ? {prioritize_actionable:true} : {}) };
       const data = privateToolData(await executePrivateEmployeeTool(storage, owner, 'p1_task', input, ownerContext));
+      if (reporting) {
+        if (!Array.isArray(data.swarm?.questions) || data.swarm.questions.length > ownerLimit ||
+            data.swarm.until !== args.swarm_until || !Array.isArray(data.swarm.windows) ||
+            !Array.isArray(data.swarm.interventions) || data.swarm.interventions.length > ownerLimit)
+          throw Error('Owner needs a runtime supporting swarm reports');
+        return {tasks:[],has_more:false,swarm:data.swarm};
+      }
       if (!Array.isArray(data.tasks)) throw Error('Invalid private task list');
       const remote = current ? data.tasks.filter((t: any) => ['active','paused'].includes(t.status)).slice(0,query.limit) : data.tasks;
       page = { tasks: remote.map((task: any) => {
@@ -140,7 +148,9 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
     const room = current ? pageLimit : Number(limit) - tasks.length;
     if (page && page.tasks.length > room) ({ page, error } = await settle(readOwner(owner, room, ownerCursor)));
     context.abortSignal?.throwIfAborted();
-    if (page) {
+    if (reporting && page?.swarm) {
+      employees.push({...info,availability:'available',swarm:page.swarm});
+    } else if (page && !reporting) {
       for (const task of page.tasks) tasks.push({ ...task, ...info, ticket_id:task.ticket_id || null,
         chat_session_id:task.chat_session_id || null,
         next_read:{tool:'p1_employee',action:'list_tasks',employee_id:owner.employeeId,search:task.task_id,view:'all',read_task:true},
@@ -150,14 +160,17 @@ export async function listEmployeeTasks(args: Record<string, unknown>, context?:
       if (page.has_more) { cursor=page.next_cursor; break; }
     } else {
       const timedOut = error instanceof Error && error.name === 'TimeoutError';
-      unavailable.push({ ...info, availability:'unavailable', advisory:timedOut
+      const outdated = error instanceof Error && /(?:teamConcurrencyId|employeeConcurrencyId|swarm_until|swarm_minutes) is not allowed/i.test(error.message);
+      unavailable.push({ ...info, availability:'unavailable', advisory:outdated
+        ? `${owner.name} needs an updated runtime for this filter. Its tasks are excluded. Do not dispatch replacements.`
+        : timedOut
         ? `${owner.name} did not answer within ${TASK_READ_TIMEOUT_MS / 1000} s`
         : error instanceof Error ? error.message.slice(0,500) : 'Private task discovery unavailable' } as any);
     }
     index++; cursor=undefined;
   }
   const more = index < owners.length;
-  return { success:true,action:'list_tasks',tasks,...(current?{employees}:{}),has_more:more,partial:summaryOnly || unavailable.length>0,
+  return { success:true,action:'list_tasks',tasks,...(current||reporting?{employees}:{}),has_more:more,partial:summaryOnly || unavailable.length>0 || (reporting && employees.length===0),
     ...(summaryOnly ? { advisory:'Only task summaries were requested from the selected devices. Use next_read on the matching task for details.' } : {}),
     unavailable_owners:unavailable,observed_at:new Date().toISOString(),ordering:'employee_id ascending',
     ...(more?{next_cursor:Buffer.from(JSON.stringify({signature,index,...(cursor?{cursor}:{})})).toString('base64url')}:{}) };

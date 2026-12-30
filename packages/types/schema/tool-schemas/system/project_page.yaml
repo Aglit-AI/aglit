@@ -1,0 +1,18 @@
+$defs:
+  ProjectPageInput:
+    type: object
+    additionalProperties: false
+    required: [action, operation]
+    properties:
+      action: {type: string, const: project_page}
+      operation: {type: string, enum: [snapshot, inspect, click, type, evaluate]}
+      selector: {type: string, maxLength: 500, description: 'Unique CSS selector for inspect, click or type'}
+      text: {type: string, maxLength: 4000, description: Replacement text for type. Never supply secrets.}
+      code: {type: string, maxLength: 8000, description: JavaScript expression in the project frame. Requires separate viewer consent.}
+  ProjectPageOutput:
+    type: object
+    additionalProperties: false
+    required: [action, answer]
+    properties:
+      action: {type: string, const: project_page}
+      answer: {type: string, maxLength: 32000}

@@ -137,7 +137,7 @@ are both `ai.aglit.mobile`. The user authorized validation on both physical
 iPhone and Android phones; their actual OS versions and signing distributions
 still need verification.
 
-- App: Aglit AI; organization: Aglit AI, Inc.
+- App: Aglit AI; organization: Aglit Labs
 - Package: `ai.aglit.mobile`.
 - Store URL recorded in the product source:
   `https://play.google.com/store/apps/details?id=ai.aglit.mobile`.
@@ -153,7 +153,7 @@ still need verification.
   displayed October 13 update date. This verifies accessibility only, not legal
   adequacy or credential-provider approval. No terms were accepted or form submitted.
 - Organization contact and submitter email: `allen@aglit.ai`, explicitly supplied
-  by the user for this draft. Submitter: Allen. Organization: Aglit AI.
+  by the user for this draft. Submitter: Allen. Organization: Aglit Labs.
   Formal role/title and the form's required full name still need confirmation
   before submission; do not invent them or reuse a private signing account as
   the public organization contact.

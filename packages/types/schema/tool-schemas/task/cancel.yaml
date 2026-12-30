@@ -13,6 +13,11 @@ $defs:
       taskId:
         type: string
         description: Task ID to cancel.
+      reason:
+        type: string
+        minLength: 1
+        maxLength: 2000
+        description: Why this task is being cancelled.
       complete_session_id:
         type: string
         minLength: 1

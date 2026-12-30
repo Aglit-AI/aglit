@@ -4544,7 +4544,12 @@ export class ChatTool extends ChatInvocationTool {
       autoCompactTokens: typeof updates.autoCompactTokens === 'number' && Number.isInteger(updates.autoCompactTokens) &&
         updates.autoCompactTokens >= 50_000 && updates.autoCompactTokens <= 1_000_000 ? updates.autoCompactTokens : null,
     } : {};
-    const cleanedSettings: ProviderModelSettings = {
+    const requireExactConnection = 'requireExactConnection' in updates && updates.requireExactConnection === true;
+    if (requireExactConnection && (!chatEndpointId || updates.useModelProxy !== true || !updates.chatModel || !normalizedChatProvider)) {
+      return this.createErrorResult('Select a connection, provider and model together.');
+    }
+    const cleanedSettings: ProviderModelSettings & { requireExactConnection?: boolean } = {
+      ...(requireExactConnection ? { requireExactConnection: true } : {}),
       ...(sent('chatProvider') ? { chatProvider: normalizedChatProvider ?? undefined } : {}),
       ...(sent('chatModel') ? { chatModel: normalizeModelValue(updates.chatModel) ?? undefined } : {}),
       ...(typeof updates.useModelProxy === 'boolean' ? { useModelProxy: updates.useModelProxy } : {}),
@@ -4611,7 +4616,12 @@ export class ChatTool extends ChatInvocationTool {
             return this.createErrorResult(`${message} The chat's model was not changed.${hint}` +
               (alternatives.length ? ` Available models: ${alternatives.join(', ')}.` : ''));
           };
-          if (routeProvider && routeProvider !== 'codex') {
+          if (requireExactConnection) {
+            if (routeProvider !== requestedProvider || !routeProvider) return unavailable('Account does not serve this provider and model.');
+            const selected = await resolveUserModelConnection(storage, routeProvider, true, chatEndpointId, requestedModel, true);
+            if (selected.id !== chatEndpointId) return unavailable('The selected account is unavailable.');
+            admittedDeviceRoute = true;
+          } else if (routeProvider && routeProvider !== 'codex') {
             try {
               await resolveUserModelConnection(storage, routeProvider, useModelProxy, endpointId, requestedModel, true);
             } catch {
@@ -4628,7 +4638,7 @@ export class ChatTool extends ChatInvocationTool {
       } catch (error) {
         const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim().slice(0, 200);
         console.warn(`[ChatTool] Could not verify ${requestedModel} for session ${sessionId}: ${reason}`);
-        if (!keepsCodexPin) {
+        if (requireExactConnection || !keepsCodexPin) {
           return this.createErrorResult(
             `Could not verify eligibility for ${requestedModel} on this employee (${reason || 'unknown error'}). The chat's model was not changed.`
           );
@@ -4637,6 +4647,7 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     try {
+      if (requireExactConnection && !admittedDeviceRoute) return this.createErrorResult('Cannot confirm the selected model account.');
       // Mid-turn change: release the running turn on its old model before saving,
       // then continue the same chat on the new one.
       // The compaction window alone applies from the chat's next turn; it does not stop a running one.

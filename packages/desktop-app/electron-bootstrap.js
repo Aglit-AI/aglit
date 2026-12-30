@@ -87,6 +87,52 @@ if (process.platform === 'win32' && process.type === 'browser' && !process.defau
   }
 }
 
+// Launch Services can deliver an old --computer-use request after an update.
+// Only the exact previous app may stand down, and only for a running replacement.
+// Never start another executable or adopt the replacement's profile here.
+function previousMacLaunchIsRedundant() {
+  if (process.platform !== 'darwin' || process.type !== 'browser' || process.defaultApp ||
+      !process.argv.includes('--computer-use') || process.argv.includes('--aglit-mini-computer-cli')) return false;
+  try {
+    const identity = require('./package.json').aglitDesktopEnvironment;
+    const root = path.join(os.homedir(), 'Library/Application Support', identity?.productName || 'Aglit Computer Use');
+    const profile = path.join(root, identity?.profileName || 'profile');
+    const owner = process.getuid();
+    const directory = fs.lstatSync(root);
+    if (!directory.isDirectory() || directory.uid !== owner || (directory.mode & 0o077) ||
+        fs.realpathSync(root) !== root || fs.existsSync(path.join(root, 'uninstalling.json'))) return false;
+    const read = name => {
+      const file = path.join(root, name);
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.uid !== owner || (stat.mode & 0o077) || stat.nlink !== 1 || stat.size > 65536)
+        throw Error('Private update receipt required');
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    };
+    const current = read('installation.json');
+    const previous = read('installation.previous.json');
+    for (const record of [current, previous]) {
+      if (record.kind !== 'aglit-computer-use-installation-v1' || record.root !== root ||
+          record.profile !== profile || (record.environment || 'production') !== (identity?.environment || 'production') ||
+          record.miniComputerOwnerSha256 || !record.executable.startsWith(root + path.sep) ||
+          fs.realpathSync(record.executable) !== record.executable) return false;
+    }
+    if (previous.executable !== fs.realpathSync(process.execPath) || previous.executable === current.executable) return false;
+    const live = read('runtime-liveness.json');
+    if (live.kind !== 'aglit-computer-use-liveness-v1' || live.state !== 'running' ||
+        !Number.isSafeInteger(live.pid) || live.pid <= 1 || live.pid === process.pid) return false;
+    const row = require('node:child_process').execFileSync('/bin/ps',
+      ['-ww', '-p', String(live.pid), '-o', 'uid=,comm='], { encoding: 'utf8', timeout: 2000 });
+    const match = /^\s*(\d+)\s+(.+)$/.exec(row.trim());
+    return Boolean(match && Number(match[1]) === owner && match[2] === current.executable &&
+      read('installation.json').executable === current.executable);
+  } catch { return false; }
+}
+function exitRedundantMacLaunch() {
+  if (!previousMacLaunchIsRedundant()) return;
+  process.stderr.write('Previous Desktop launch skipped because the selected installation is running.\n');
+  process.exit(0);
+}
+
 // Establish the signed environment before the supervisor selects profiles or ports.
 let scopedComputerUseRoot;
 let physicalComputerUseRoot;
@@ -103,6 +149,7 @@ if (process.versions.electron && !process.defaultApp && process.resourcesPath) {
     else if (require('./package.json').aglitDesktopEnvironment || process.env.AGLIT_DESKTOP_ENVIRONMENT)
       throw new Error('Packaged Desktop environment initializer required');
   } catch (error) {
+    if (error.message === 'Computer Use installation identity differs') exitRedundantMacLaunch();
     process.stderr.write('Desktop environment startup rejected: ' + error.message + '\n');
     throw error;
   }
@@ -118,7 +165,10 @@ if (computerUseRequested && !scopedComputerUseRoot) {
     throw new Error('Native Computer Use installation receipt required');
   const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
   if (receipt.kind !== 'aglit-computer-use-installation-v1' || receipt.root !== computerUseRoot ||
-      fs.realpathSync(receipt.executable) !== fs.realpathSync(process.execPath)) throw new Error('Computer Use installed executable differs');
+      fs.realpathSync(receipt.executable) !== fs.realpathSync(process.execPath)) {
+    exitRedundantMacLaunch();
+    throw new Error('Computer Use installed executable differs');
+  }
 }
 
 const bootstrapLogPath =
