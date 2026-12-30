@@ -306,16 +306,34 @@ export class ProjectSmbMounts {
           // Failed setup stays owned by pending.catch so its challenge/backoff is recorded.
           if (dropped) this.mounts.delete(key);
           void view?.close().catch(() => console.warn('[Aglit Drive] Link cleanup deferred'));
-          // One prompt recovery per binding per minute. Explicit stops, replaced
-          // volumes and repeated drops continue to use the regular reconciliation pass.
+          // One bounded recovery sequence per dropped binding per minute.
+          // The first attempt often races the source's own restart.
           if (!dropped || !this.recoverWindows || (this.reconnectAfter.get(key) ?? 0) > Date.now()) return;
           this.reconnectAfter.set(key, Date.now() + 60_000);
-          mount.reconnecting = new Promise<void>(resolve => {
-            setTimeout(resolve, 1000).unref();
-          }).then(async () => {
-            if (generation !== this.generation || this.mounts.has(key)) return;
-            await this.recoverWindows?.(key);
-          }).catch(() => console.warn('[Project Sync] Windows reconnect deferred to the next mount pass'));
+          const recover = this.recoverWindows;
+          mount.reconnecting = (async () => {
+            const deadline = Date.now() + 45_000;
+            let delay = 1000;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              await new Promise<void>(resolve => setTimeout(resolve, delay).unref());
+              if (generation !== this.generation || this.mounts.has(key) || Date.now() >= deadline) return;
+              try {
+                // Recheck current registration and authorization on every attempt.
+                await recover(key);
+                return;
+              } catch (error) {
+                const failure = this.failures.get(key);
+                const cause = error instanceof Error ? (error as Error & { cause?: unknown }).cause : undefined;
+                if (!failure || failure.requiresPairing || failure.challengeId || !(cause instanceof Error) ||
+                    !['Project stream disconnected', 'Project volume is unavailable',
+                      'Windows could not connect the encrypted project share (Windows error 53)',
+                      'Windows SMB mapping timed out', 'Windows project connection timed out'].includes(cause.message))
+                  throw error;
+                delay = Math.max(0, failure.until - Date.now()) + 250 + Math.floor(Math.random() * 750);
+                if (attempt === 2 || Date.now() + delay >= deadline) throw error;
+              }
+            }
+          })().catch(() => console.warn('[Project Sync] Windows reconnect deferred to the next mount pass'));
         };
         void volume.closed.then(release, release);
         mount.closeWindows = volume.close;
@@ -368,7 +386,7 @@ export class ProjectSmbMounts {
             /^Windows could not connect the encrypted project share( \(Windows error (\d{1,6}|0x[A-F0-9]{8})\))?$/.test(reason))
           message = reason;
         if (remember) this.rememberFailure(key, { message });
-        throw Error(message, { cause: error });
+        throw Object.defineProperty(Error(message), 'cause', { value: error, configurable: true, writable: true });
       });
       const mount: Mount = { ready, record };
       this.mounts.set(key, mount);
