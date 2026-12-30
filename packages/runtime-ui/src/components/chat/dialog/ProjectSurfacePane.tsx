@@ -180,7 +180,7 @@ export function ProjectSurfacePane({ surface, view, onViewChange, onBack, floati
       </>}
     </div>
     {showProject && loaded !== `${page}:${reload}` && <p role="status"
-      className="pointer-events-none absolute inset-x-0 top-1/2 z-10 text-center text-sm text-[#a3a3a3]">Loading {surface.title}…</p>}
+      className={surface.title === 'World' ? 'sr-only' : 'pointer-events-none absolute inset-x-0 top-1/2 z-10 text-center text-sm text-[#a3a3a3]'}>Loading {surface.title}…</p>}
     {opened && <iframe ref={frame} key={`${page}:${reload}`} src={frameUrl} title={surface.title}
       hidden={!showProject}
       onLoad={() => setLoaded(`${page}:${reload}`)}
