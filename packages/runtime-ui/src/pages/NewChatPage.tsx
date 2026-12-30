@@ -18,6 +18,8 @@ import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
 import { StreamAuditDialog } from '@/components/chat/dialog/StreamAuditDialog';
 import { desktopStreamForTarget } from '../components/chat/live-stream/hostDesktopStream';
 import { openStreamAuditTarget } from '@/components/chat/multi-chat/streamAuditNavigation';
+import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import { getMobileComputersBridge } from '../../../host-setup-shared/src/contracts/mobile-computers';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
 import { EmployeePageHeader } from '@/components/aglit/EmployeePageHeader';
@@ -5191,6 +5193,24 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const addHost = (host: string, name: string, open: () => void,
     attached: readonly { deviceId: string; displayName: string; platform?: string }[] = []) => {
     const select = (device?: { deviceId: string; displayName: string }) => {
+      // A phone has one native session. Switch it only on an explicit tab
+      // selection, never while restoring a display from a previous chat.
+      if (isNativeRemoteSessionContext() && !workspace.computers.length &&
+          host !== getRemoteDeviceId() && !nativeAgent) {
+        if (draft.trim() || pendingAttachments.length || queuedMessages.length) {
+          showError('Finish or save your draft and pending messages before switching computers.');
+          return;
+        }
+        const computers = getMobileComputersBridge();
+        if (computers?.selectRemote) {
+          void computers.selectRemote({ id: host }).catch(() => {
+            if (computers === getMobileComputersBridge()) showError('Could not switch computers. Check your connection and try again.');
+          });
+        } else {
+          selectEmployeeDevice(host);
+        }
+        return;
+      }
       setMobileDisplay(device
         ? { host, id: device.deviceId, name: device.displayName, account: submissionAccount }
         : null);
@@ -5265,7 +5285,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   React.useLayoutEffect(() => {
     const previous = lastDisplay.current;
     lastDisplay.current = { scope: displayScope, route: headerSelectorSelectedDeviceId, device: primaryStreamDeviceId };
-    if (previous.scope !== displayScope || previous.route === headerSelectorSelectedDeviceId ||
+    if (isNativeRemoteSessionContext() || previous.scope !== displayScope || previous.route === headerSelectorSelectedDeviceId ||
         !activeChatSessionId || !isRemoteScopedRoute || nativeAgent || projectSurfaceShown || projectPending ||
         fullscreenLiveStreamId || !previous.device || previous.device === headerSelectorSelectedDeviceId) return;
     const selected = headerSelectorDevices.find(device => device.deviceId === previous.device && device.enabled !== false && !device.localOnly);
