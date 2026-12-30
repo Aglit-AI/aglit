@@ -1261,6 +1261,10 @@ function createDevicePipelineService(options = {}) {
             // Whether the runner has begun this command, or still holds it in its
             // first-in-first-out queue. Latest-wins reads it below.
             if(receipt?.status)attempt.runnerExecutionStarted=receipt.executionStarted===true;
+            // A cancellation sent during preparation can race a disk refusal.
+            // Reconcile this same attempt on the next normal polling interval.
+            if(cancellationRequested&&(receipt?.status==='waiting'||receipt?.status==='running')&&receipt.closureConfirmed===true&&
+                receipt.exitCode===75&&!receipt.result)delete attempt.remoteCancellationSent;
             if(receipt?.status==='waiting'&&receipt.executionStarted===false){
               command.waitReason='Runner has not started: '+(receipt.reason||receipt.error||'waiting for admission');
             }else if(command.waitReason?.startsWith('Runner has not started: '))delete command.waitReason;

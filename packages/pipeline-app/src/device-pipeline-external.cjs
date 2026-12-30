@@ -431,7 +431,20 @@ function createExternalNodeService(deps,options){
       // Never claim closure of a preparation, process, task, host writer or
       // retained lease. Cancellation of those owners needs their own receipt.
       const closedCommandBackoff=previous.kind==='command'&&previous.status==='waiting'&&previous.closureConfirmed===true;
-      if(preparing.has(previous.id)||(previous.preparationStartedAt&&!closedCommandBackoff)||previous.executionStarted||previous.attemptDirectory||previous.task||previous.hostExecution||previous.parentCustodyReference||previous.custodyReleasePending||previous.repair||held.has(previous.id))return previous;
+      if(preparing.has(previous.id)||previous.task||previous.hostExecution||
+          previous.custodyReleasePending||previous.repair||held.has(previous.id))return previous;
+      if(previous.attemptDirectory||previous.executionStarted||previous.parentCustodyReference){
+        // The runner retains the last supervisor's directory and parent reference
+        // across capacity retries. Only the matching closed refusal proves that
+        // this command never started. A waiting label alone is insufficient.
+        if(!closedCommandBackoff||commandObservations.has(previous.id)||!previous.token||!previous.attemptDirectory||previous.result||
+            !index.active.includes(previous.id))return previous;
+        const receipt=deps.read(path.join(previous.attemptDirectory,'receipt.json'),null);
+        if(receipt?.token!==previous.token||receipt.status!=='waiting'||receipt.capacityReason!=='low-space'||
+            receipt.exitCode!==75||receipt.executionStarted!==false||receipt.closureConfirmed!==true||
+            !receipt.completedAt||previous.completedAt!==receipt.completedAt||receipt.result)return previous;
+        previous.executionStarted=false;
+      }else if(previous.preparationStartedAt&&!closedCommandBackoff)return previous;
       if(previous.closureConfirmed===true&&!index.active.includes(previous.id))return previous;
       previous.status='failed';previous.closureConfirmed=true;previous.completedAt=instant();
       previous.reason='Source attempt cancelled before native preparation';
