@@ -5511,10 +5511,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 {projectSurface ? (
                   <div
                     className={projectSurfaceCovered ? 'hidden' : projectSurfaceShown
-                      // Clear the desktop chat row and the phone composer while they overlay the project.
-                      ? `absolute inset-0 z-[15] flex flex-col bg-[#000] ${
-                          windowedChatsPresent && !projectSurfaceExpanded ? '[html[data-aglit-mobile-layout=false]_&]:pb-16' : ''
-                        } ${showNewChatComposer && !projectSurfaceExpanded ? '[html[data-aglit-mobile-layout=true]_&]:pb-[9.25rem]' : ''}`
+                      ? `aglit-project-preview absolute inset-0 z-[15] flex flex-col bg-[#000] ${showNewChatComposer && !projectSurfaceExpanded ? '[html[data-aglit-mobile-layout=true]_&]:pb-[9.25rem]' : ''}`
                       // Phones keep the stream's own buttons at the top left.
                       : 'pointer-events-none absolute left-0 top-0 z-[15] [html[data-aglit-mobile-layout=true]_&]:left-auto [html[data-aglit-mobile-layout=true]_&]:right-0'}
                   >
