@@ -5002,8 +5002,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const [defaultView, setStreamPaneView] = useStreamPaneView(projectSurface);
   const deviceLaunch = readDeviceViewLaunchIntent({ employeeId: activeChatEmployeeId, deviceId: runtimeDeviceId });
   const projectChosen = displayId === 'current' || preview || (matching && matching.id === displayId);
-  const streamPaneView = displayId === 'desktop' || isRemoteLaunchedDesktopView ||
-    (!displayId && (deviceLaunch.registeredDeviceId || deviceLaunch.fullscreen))
+  const deviceRequested = displayId === 'desktop' || isRemoteLaunchedDesktopView ||
+    (!displayId && Boolean(deviceLaunch.registeredDeviceId || deviceLaunch.fullscreen));
+  const streamPaneView = deviceRequested
     ? 'device' : projectChosen ? 'project' : defaultView;
   const expandedDockChat = useWebChatDockStore(state => Boolean(activeChatIdentityKey &&
     state.chats.some(chat => miniChatIdentityKey(chat) === activeChatIdentityKey)));
@@ -5013,8 +5014,20 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const projectSurfaceCovered = showConversationTextOnly || companionPaneVisible || Boolean(fullscreenLiveStreamId || avatarMonitorTarget) ||
     employeeConnectionPending && Boolean(pairingRequired || remoteBootstrapError);
   const projectSurfaceShown = Boolean(projectSurface) && streamPaneView === 'project' && !projectSurfaceCovered;
+  // The roster and project catalog arrive independently. Don't start a desktop
+  // preview or mark it selected while the default project is still resolving.
+  const awaitingProject = isRemoteScopedRoute && !deviceRequested && !projectSurfaceCovered &&
+    !projectSurface && restoringProject && !isProjectsPage && !localPhone;
+  const [expiredScope, setExpiredScope] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!awaitingProject) return;
+    // A disconnected catalog must not leave a desktop-only workspace blocked.
+    const timer = window.setTimeout(() => setExpiredScope(displayScope), 10000);
+    return () => window.clearTimeout(timer);
+  }, [awaitingProject, displayScope]);
+  const projectPending = awaitingProject && expiredScope !== displayScope;
   // CSS visibility and inert leave the covered desktop decoding video. Release only its viewer.
-  const focusedStreamVisible = chatSurfaceVisible && !projectSurfaceShown;
+  const focusedStreamVisible = chatSurfaceVisible && !projectSurfaceShown && !projectPending;
   const [projectExpandedUrl, setProjectExpandedUrl] = React.useState<string | null>(null);
   const setProjectExpanded = React.useCallback((expanded: boolean) => {
     setProjectExpandedUrl(expanded ? projectSurface?.url ?? null : null);
@@ -5350,7 +5363,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     const previous = lastDisplay.current;
     lastDisplay.current = { scope: displayScope, route: headerSelectorSelectedDeviceId, device: primaryStreamDeviceId };
     if (previous.scope !== displayScope || previous.route === headerSelectorSelectedDeviceId ||
-        !activeChatSessionId || !isRemoteScopedRoute || nativeAgent || projectSurfaceShown ||
+        !activeChatSessionId || !isRemoteScopedRoute || nativeAgent || projectSurfaceShown || projectPending ||
         fullscreenLiveStreamId || !previous.device || previous.device === headerSelectorSelectedDeviceId) return;
     const selected = headerSelectorDevices.find(device => device.deviceId === previous.device && device.enabled !== false && !device.localOnly);
     if (selected && (selected.employeeId || getDeviceEmployeeEmployeeId(selected))) showDesktop(selected);
@@ -5371,7 +5384,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const displayTabs = showTabs && <WorkspaceTabs
     desktops={desktopTabs}
     projects={projects}
-    active={projectSurfaceShown ? preview?.id ?? matching?.id ?? 'current' : mobileId ? `mobile:${activeDesktop}:${mobileId}` : `device:${activeDesktop}`}
+    active={projectPending ? '' : projectSurfaceShown ? preview?.id ?? matching?.id ?? 'current' : mobileId ? `mobile:${activeDesktop}:${mobileId}` : `device:${activeDesktop}`}
   >{projectControls}</WorkspaceTabs>;
   return (
     <NewChatWorkspace
@@ -5553,7 +5566,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 inert={Boolean(avatarMonitorTarget)}
                 aria-busy={employeeConnectionPending && !pairingRequired && !remoteBootstrapError || undefined}
               >
-                {employeeConnectionPending && (
+                {projectPending ? (
+                  <div role="status" aria-label="Loading workspace" className="absolute inset-0 z-10 grid place-items-center">
+                    <Loader2 aria-hidden size={22} className="animate-spin opacity-60" />
+                  </div>
+                ) : employeeConnectionPending && (
                   <div className="absolute inset-0 z-10 flex min-h-0 flex-col overflow-auto bg-white">
                     {pairingRequired ? (
                       <React.Suspense fallback={<EmployeeLoadingState />}>
@@ -5597,7 +5614,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                     />
                   </div>
                 ) : null}
-                <div className={`h-full min-h-0 w-full ${employeeConnectionPending || projectSurfaceShown ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending || projectSurfaceShown}>
+                <div className={`h-full min-h-0 w-full ${employeeConnectionPending || projectSurfaceShown || projectPending ? 'invisible pointer-events-none' : ''}`} inert={employeeConnectionPending || projectSurfaceShown || projectPending}>
                   {showDesktopLauncher ? (
                     <div className="flex h-full w-full items-center justify-center bg-slate-900">
                       <p role="status" className="px-5 text-center text-sm text-white">
