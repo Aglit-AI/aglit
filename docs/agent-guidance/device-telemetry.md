@@ -10,15 +10,15 @@ authenticated device registration endpoint at the same refresh interval.
 sequenceDiagram
   participant Runtime as Managed desktop
   participant API as Public API authentication boundary
-  participant KV as Device telemetry KV
+  participant SQL as Owner telemetry ledger
   participant UI as Web/mobile selector
   Runtime->>Runtime: Sample cores, CPU, memory and home-volume storage
   Runtime->>API: Signed heartbeat (platform and specs)
   API->>API: Verify registered key, path, body and timestamp
-  API->>KV: Store newer signed sample for authenticated device
+  API->>SQL: Store newer signed sample for authenticated device
   UI->>API: Authenticated device list (foreground, every minute)
   API->>API: Resolve authorized registry devices
-  API->>KV: Read telemetry for authorized device IDs
+  API->>SQL: Read telemetry for authorized device IDs
   API-->>UI: Registry identity/access with newest runtime metadata
 ```
 
@@ -27,7 +27,10 @@ Only the consolidated authentication boundary installs the signing principal.
 `lastSeen` uses the signed sample timestamp, so replaying the same request cannot
 extend presence. Telemetry never mutates the managed registry or its access lists.
 Registry metadata remains the fallback when no newer runtime sample is available.
-KV propagation and the two independent refresh loops can delay selector updates.
+The private REALTIME_SESSION_STATE binding stores samples for seven days.
+Missing rows use registry metadata until the next heartbeat. Without the binding,
+lists use registry metadata and heartbeat writes return 503. The two independent
+refresh loops can delay selector updates.
 
 Storage reports both total GiB (`storageGb`) and space available to the runtime
 (`storageFreeGb`), sampled from the home/data volume rather than the macOS system
