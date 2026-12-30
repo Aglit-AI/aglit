@@ -216,7 +216,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     if (!provider) throw Error('Configure a model provider on the Pipeline controller');
     const chatModel = configured?.chatModel?.trim() || PROVIDER_DEFAULT_MODEL_SELECTION;
     const reasoningEffort = normalizeProviderReasoningEffort(configured?.reasoningEffort) ??
-      (chatModel === 'gpt-6.3-astra' ? 'high' : undefined);
+      (chatModel === 'gpt-6.3-astra' ? 'medium' : undefined);
     const detail = (input.error || input.result?.message || '').replace(/\s+/g, ' ').trim().slice(0, 1500);
     const message = [
       `Pipeline "${input.pipelineName}" failed at step "${input.stepName}" (${input.nodeKey}). You are the Pipeline controller employee: unblock it.`,
