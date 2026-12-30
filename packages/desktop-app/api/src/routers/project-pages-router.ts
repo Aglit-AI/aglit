@@ -113,7 +113,7 @@ export function createProjectPagesRouter(): Router {
       const directory = await pageDirectory(container.resolve(FileStorageManager), email, employeeId, deviceId, pageId);
       const surface = directory ? await readProjectSurface(directory) : null;
       const port = surface ? surfaceUrls(surface).map(localPagePort).find(value => value !== null) : undefined;
-      if (!port) return refuse(403, 'This page is not available on this computer.', directory ? 'no localhost page configured' : 'no access or not the source computer');
+      if (!surface) return refuse(403, 'This page is not available on this computer.', 'no project surface');
       // Only the outer Console can send control. The file relay copies method, path and headers only.
       if (control !== undefined) {
         const owner = await currentModelOwner(container.resolve(FileStorageManager));
@@ -127,6 +127,7 @@ export function createProjectPagesRouter(): Router {
           return res.status(409).json({ error: 'Invalid or conflicting project viewer' });
         }
       }
+      if (!port) return refuse(403, 'This page is not available on this computer.', directory ? 'no localhost page configured' : 'no access or not the source computer');
       const answer = await readLocalPage(port, input, cancellation.signal);
       if (!answer) return refuse(403, 'The project server must send "Aglit-Page: allow".', `port ${port} did not opt in`);
       return res.json(answer);

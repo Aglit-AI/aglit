@@ -86,9 +86,12 @@ export const surfaceUrls = (surface: ProjectSurface): string[] =>
   surface.environments ? Object.values(surface.environments) : [surface.url];
 
 async function withLocalPage(surface: ProjectSurface, projectDirectory: string): Promise<ProjectSurface> {
-  if (!surfaceUrls(surface).some(url => localPagePort(url) !== null)) return surface;
+  // HTTPS previews can opt into control without proxying their contents.
+  const needsRelay = surfaceUrls(surface).some(url => localPagePort(url) !== null);
   const deviceId = getLocalSessionDeviceId();
-  const assignment = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId);
+  const assignment = await container.resolve(EmployeeManagementService).getInstalledEmployeeScope(deviceId)
+    .catch((error: unknown) => { if (needsRelay) throw error; return null; });
+  if (!assignment && !needsRelay) return surface;
   if (!assignment) throw Error('has a localhost page, but this computer has no installed employee');
   return { ...surface, local: { id: localPageId(deviceId, projectDirectory), deviceId, employeeId: assignment.employeeId } };
 }

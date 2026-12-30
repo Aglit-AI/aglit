@@ -93,7 +93,7 @@ export function ProjectSurfacePane({ surface, controlSession, view, onViewChange
   const isLocal = isLocalPage(page);
   const frameUrl = isLocal ? localPageFrameUrl(surface.local, page) ?? undefined : page;
   useProjectPageRelay(frame, isLocal ? surface.local : undefined);
-  const control = useProjectControl(frame, showProject && isLocal ? surface.local : undefined, controlSession, `${page}:${reload}`);
+  const control = useProjectControl(frame, showProject ? surface.local : undefined, controlSession, `${page}:${reload}`, isLocal ? undefined : page);
   const [copy, setCopy] = useState<{ page: string; ok: boolean } | null>(null);
   const copyResult = copy?.page === page ? copy : null;
   const copyLabel = !copyResult ? 'Copy link' : copyResult.ok ? 'Link copied' : 'Could not copy the link';
@@ -206,9 +206,9 @@ export function ProjectSurfacePane({ surface, controlSession, view, onViewChange
     </div>}
     {showProject && loaded !== `${page}:${reload}` && <p role="status"
       className={surface.title === 'World' ? 'sr-only' : 'pointer-events-none absolute inset-x-0 top-1/2 z-10 text-center text-sm text-[#a3a3a3]'}>Loading {surface.title}…</p>}
-    {opened && <iframe ref={frame} key={`${page}:${reload}`} src={frameUrl} title={surface.title}
+    {opened && <iframe ref={frame} data-control-status={!controlSession ? 'no-chat' : !surface.local ? 'no-source' : control.available ? 'ready' : 'waiting'} key={`${page}:${reload}`} src={frameUrl} title={surface.title}
       hidden={!showProject}
-      onLoad={() => setLoaded(`${page}:${reload}`)}
+      onLoad={() => { control.loaded(); setReviewControl(false); setLoaded(`${page}:${reload}`); }}
       className={`min-h-0 w-full flex-1 border-0 bg-[#000] ${showProject ? 'block' : 'hidden'}`}
       sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock allow-downloads"
       allow="autoplay; fullscreen; gamepad" referrerPolicy="strict-origin-when-cross-origin" />}

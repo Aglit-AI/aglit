@@ -2801,12 +2801,13 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-stream-f
 }
 
 .aglit-new-chat-main-shell-padded {
-  padding-bottom: max(0.25rem, env(safe-area-inset-bottom));
+  --aglit-shell-bottom: max(0.25rem, env(safe-area-inset-bottom));
+  padding-bottom: var(--aglit-shell-bottom);
 }
 
 @media (min-width: 640px) {
   .aglit-new-chat-main-shell-padded {
-    padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
+    --aglit-shell-bottom: max(0.875rem, env(safe-area-inset-bottom));
   }
 }
 
@@ -2860,6 +2861,13 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-composer-dock {
 
 html[data-aglit-mobile-layout='false'] .aglit-new-chat-connection-feedback {
   bottom: 9rem;
+}
+
+/* The minimized card is h-11 at 90% zoom, above the dock's pb-4.
+   Count the shell's existing space once, including any safe area. */
+html[data-aglit-mobile-layout='false']:has(.aglit-web-chat-dock-row > .aglit-web-mini-chat-minimized)
+  .aglit-new-chat-desktop-frame:not(.is-stream-fullscreen) .aglit-project-preview {
+  padding-bottom: max(0px, calc(3.5rem - var(--aglit-shell-bottom, 0px)));
 }
 
 /* Lift the composer only when a mini chat occupies the lower row. */

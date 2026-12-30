@@ -122,12 +122,15 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const employeeId = useProjectEmployeeIdentity(context?.employeeId);
   const deviceId = context?.deviceId ?? undefined, teamId = context?.teamId;
   const identity = JSON.stringify([scope, employeeId, deviceId, teamId, reviewOnly]);
+  // A scope change clears the selection before the catalog and saved choice arrive.
+  const [restoredIdentity, setRestoredIdentity] = useState<string | null>(null);
   const activeIdentity = useRef(identity);
   const manualIdentity = useRef<string | null>(null);
   const confirmationKey = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (activeIdentity.current === identity) return;
     activeIdentity.current = identity;
+    setRestoredIdentity(null);
     // A manual pick wins over refreshes for this visit. Coming back must
     // restore the saved project through the current computer's catalog.
     manualIdentity.current = null;
@@ -381,6 +384,7 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
         do {
           requested = false;
           await load();
+          if (current && activeIdentity.current === identity) setRestoredIdentity(identity);
         } while (current && requested && readDocumentVisibility());
       } finally { loading = false; }
     };
@@ -491,5 +495,5 @@ export function useNewChatProjectDirectory(scope: string, context?: ProjectConte
   const surfacePlace = path ? pathKey(path) : currentLabel ? `name:${currentLabel}` : undefined;
   const surface = surfacePlace ? surfaces.current.get(JSON.stringify([identity, surfacePlace])) ?? null : null;
   return [path, select, projects, failure.scope === scope ? failure.error : '', label, project?.id, source, projectIdToRemember, surface,
-    catalog.current.scope === scope ? catalog.current.projects : undefined] as const;
+    catalog.current.scope === scope ? catalog.current.projects : undefined, restoredIdentity !== identity] as const;
 }

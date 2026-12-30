@@ -2135,7 +2135,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const projectDeviceId = isProjectsSurface || localPhone ? effectiveRemoteDeviceId : selectedLiveStreamDeviceId;
   const newChatProjectScope = JSON.stringify([submissionAccount, effectiveRemoteDeviceId ?? 'local', projectEmployeeId, isProjectsSurface ? projectEmployeeId : selectedEmployee.id]);
   const projectScopeKey = isProjectsSurface ? `code:${newChatProjectScope}` : newChatProjectScope;
-  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, registeredProjectId, registeredProjectSource, projectIdToRemember, selectedProjectSurface, projectCatalog] = useNewChatProjectDirectory(projectScopeKey, {
+  const [selectedProjectDirectory, selectProjectDirectory, registeredProjects, projectPreferenceError, projectDirectoryLabel, registeredProjectId, registeredProjectSource, projectIdToRemember, selectedProjectSurface, projectCatalog, restoringProject] = useNewChatProjectDirectory(projectScopeKey, {
     // A restored chat uses its saved workspace. Avoid probing every paired
     // computer for a hidden composer unless the user opens Projects.
     employeeId: localPhone && concreteRouteSessionId && !isProjectsSurface ? null : projectEmployeeId,
@@ -5052,16 +5052,26 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     : undefined);
   // The employee-scoped project catalog clears while switching computers. Keep
   // the existing frame until the opened chat supplies its own project binding.
-  const lastProject = React.useRef<{ account: typeof submissionAccount; surface: typeof selectedProjectSurface } | null>(null);
+  const lastProject = React.useRef<{ account: typeof submissionAccount; folder?: string; surface: typeof selectedProjectSurface } | null>(null);
   const previousSurface = lastProject.current?.account === submissionAccount ? lastProject.current?.surface : null;
+  // Collapsing a chat can restore a different employee scope. Keep the same
+  // frame until that scope resolves, including when the answer is no project.
+  const composerSurface = selectedProjectSurface ?? (restoringProject ? previousSurface : null);
+  const folder = activeChatContext?.projectFolderName;
+  const selectedFolder = selectedProjectDirectory?.split(/[\\/]/).filter(Boolean).pop() ?? projectDirectoryLabel;
   const resolvedSurface = activeChatContext?.projectSurface !== undefined
     ? activeChatContext.projectSurface
-    : activeChatContext?.projectFolderName !== undefined ? null
-    : activeChatSessionId && previousSurface ? previousSurface : selectedProjectSurface;
+    : folder !== undefined
+      ? previousSurface && folder && folder === lastProject.current?.folder ? previousSurface
+        : folder && folder === selectedFolder ? selectedProjectSurface : null
+    : activeChatSessionId && previousSurface ? previousSurface : composerSurface;
   const projectSurface = embeddableSurface(resolvedSurface);
   React.useLayoutEffect(() => {
-    lastProject.current = { account: submissionAccount, surface: projectSurface };
-  }, [submissionAccount, projectSurface]);
+    lastProject.current = {
+      account: submissionAccount, surface: projectSurface,
+      folder: folder ?? (projectSurface && projectSurface === previousSurface ? lastProject.current?.folder : selectedFolder),
+    };
+  }, [submissionAccount, projectSurface, folder, previousSurface, selectedFolder]);
   const [streamPaneView, setStreamPaneView] = useStreamPaneView(projectSurface);
   const showConversationTextOnly = conversationPrefersTextOnly &&
     (isCompactStreamViewport || !projectSurface || streamPaneView !== 'project');
@@ -5511,16 +5521,15 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 {projectSurface ? (
                   <div
                     className={projectSurfaceCovered ? 'hidden' : projectSurfaceShown
-                      // Clear the desktop chat row and the phone composer while they overlay the project.
-                      ? `absolute inset-0 z-[15] flex flex-col bg-[#000] ${
-                          windowedChatsPresent && !projectSurfaceExpanded ? '[html[data-aglit-mobile-layout=false]_&]:pb-16' : ''
-                        } ${showNewChatComposer && !projectSurfaceExpanded ? '[html[data-aglit-mobile-layout=true]_&]:pb-[9.25rem]' : ''}`
+                      ? `aglit-project-preview absolute inset-0 z-[15] flex flex-col bg-[#000] ${showNewChatComposer && !projectSurfaceExpanded ? '[html[data-aglit-mobile-layout=true]_&]:pb-[9.25rem]' : ''}`
                       // Phones keep the stream's own buttons at the top left.
                       : 'pointer-events-none absolute left-0 top-0 z-[15] [html[data-aglit-mobile-layout=true]_&]:left-auto [html[data-aglit-mobile-layout=true]_&]:right-0'}
                   >
                     <ProjectSurfacePane
                       key={projectSurface.url}
                       surface={projectSurface}
+                      controlSession={rightChatPanelOpen && activeChatContext?.projectSurface
+                        ? activeChatSessionId ?? undefined : undefined}
                       view={projectSurfaceCovered ? 'device' : streamPaneView}
                       onViewChange={setStreamPaneView}
                       expanded={projectSurfaceExpanded}
