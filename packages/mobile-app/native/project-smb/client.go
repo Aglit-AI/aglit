@@ -7,7 +7,7 @@ import (
     "crypto/tls"
     "crypto/x509"
     "encoding/pem"
-    "strconv"
+    "aglit.ai/mobile-project-smb/peer"
     "encoding/json"
     "errors"
     "io"
@@ -37,9 +37,10 @@ type Request struct {
     Expected *string
     Headers map[string]string
     PeerRoute *peerRoute
+    WireGuardSecret string
 }
 type Entry struct { Name string `json:"name"`; Directory bool `json:"directory"` }
-type Result struct { Data []byte `json:"data,omitempty"`; Text string `json:"text"`; Entries []Entry `json:"entries,omitempty"` }
+type Result struct { Port int `json:"port,omitempty"`; Data []byte `json:"data,omitempty"`; Text string `json:"text"`; Entries []Entry `json:"entries,omitempty"` }
 
 // SMB is a byte stream. The paired device accepts binary frames of at most 64 KiB.
 type frames struct { net.Conn }
@@ -55,76 +56,66 @@ func (c frames) Write(p []byte) (int,error) {
     return total,nil
 }
 
-var errPeerUnreachable = errors.New("direct project connection unreachable")
+var errPeerUnreachable = peer.Unreachable
 
 type peerRoute struct {
     Certificate string
-    Endpoints []struct { Address string; Port int }
+    peer.Offer
 }
 
-// Only the nonce-bound encrypted tunnel open supplies the certificate. No
-// system proxy or public CA can authorize a connection to a different peer.
-func dialPeer(ctx context.Context, route *peerRoute) (net.Conn,error) {
-    unavailable:=errors.New("no verified private project route")
-    if len(route.Certificate)>4096 || len(route.Endpoints)>4 {return nil,unavailable}
-    block,rest:=pem.Decode([]byte(route.Certificate))
-    if block==nil || block.Type!="CERTIFICATE" || len(rest)!=0 {return nil,unavailable}
-    cert,err:=x509.ParseCertificate(block.Bytes)
-    if err!=nil || cert.IsCA {return nil,unavailable}
-    roots:=x509.NewCertPool()
+func dialPeer(ctx context.Context, secret string, route *peerRoute) (net.Conn,error) {
+    unavailable := errors.New("no verified private project route")
+    if len(route.Certificate)>4096 { return nil,unavailable }
+    block,rest := pem.Decode([]byte(route.Certificate))
+    if block==nil || block.Type!="CERTIFICATE" || len(rest)!=0 { return nil,unavailable }
+    cert,err := x509.ParseCertificate(block.Bytes)
+    if err!=nil || cert.IsCA { return nil,unavailable }
+    roots := x509.NewCertPool()
     roots.AddCert(cert)
-    // Race TLS handshakes only. The winner gets the single signed upgrade.
-    // Stagger overlay connections so local Wi-Fi wins when available.
-    attempt,cancel:=context.WithTimeout(ctx,1800*time.Millisecond)
+    stream,err := peer.Dial(ctx,secret,route.Offer)
+    if err!=nil { return nil,err }
+    secure := tls.Client(stream,&tls.Config{
+        MinVersion:tls.VersionTLS13, RootCAs:roots, ServerName:"127.0.0.1",
+        VerifyConnection:func(state tls.ConnectionState)error{
+            if len(state.PeerCertificates)!=1 || !state.PeerCertificates[0].Equal(cert) {return unavailable}
+            return nil
+        },
+    })
+    if secure.HandshakeContext(ctx)!=nil { stream.Close(); return nil,unavailable }
+    return secure,nil
+}
+
+// The Android SSH client owns the pinned TLS handshake. Give it a single-use
+// loopback socket into the same WireGuard stack as the native Files client.
+func openSSH(r Request) (Result,error) {
+    ctx,cancel := context.WithTimeout(context.Background(),12*time.Second)
     defer cancel()
-    type probe struct { conn net.Conn; err error }
-    results:=make(chan probe)
-    failure:=errPeerUnreachable
-    count:=0
-    for _,peer:=range route.Endpoints {
-        ip:=net.ParseIP(peer.Address).To4()
-        if ip==nil || peer.Address!=ip.String() || peer.Port<1024 || peer.Port>65535 ||
-            !(ip.IsPrivate() || ip[0]==100 && ip[1]>=64 && ip[1]<=127) || cert.VerifyHostname(peer.Address)!=nil {continue}
-        count++
-        go func() {
-            if !ip.IsPrivate() && len(route.Endpoints)>1 {
-                select {
-                case <-attempt.Done(): return
-                case <-time.After(120*time.Millisecond):
-                }
-            }
-            dialer:=tls.Dialer{Config:&tls.Config{MinVersion:tls.VersionTLS13,RootCAs:roots,ServerName:peer.Address,
-                VerifyConnection:func(state tls.ConnectionState)error{
-                    if len(state.PeerCertificates)!=1 || !state.PeerCertificates[0].Equal(cert) {return unavailable}
-                    return nil
-                },
-            }}
-            conn,err:=dialer.DialContext(attempt,"tcp4",net.JoinHostPort(peer.Address,strconv.Itoa(peer.Port)))
-            if err!=nil {conn=nil}
-            select {
-            case results<-probe{conn,err}:
-            case <-attempt.Done():
-                if conn!=nil {conn.Close()}
-            }
-        }()
-    }
-    if count==0 {return nil,unavailable}
-    for ;count>0;count-- {
-        select {
-        case <-attempt.Done(): return nil,failure
-        case result:=<-results:
-            conn:=result.conn
-            var verification *tls.CertificateVerificationError
-            if errors.As(result.err,&verification) || errors.Is(result.err,unavailable) {failure=unavailable}
-            if conn!=nil {return conn,nil}
-        }
-    }
-    return nil,failure
+    remote,err := peer.Dial(ctx,r.WireGuardSecret,r.PeerRoute.Offer)
+    if err!=nil { return Result{},err }
+    listener,err := net.ListenTCP("tcp4",&net.TCPAddr{IP:net.IPv4(127,0,0,1)})
+    if err!=nil { remote.Close(); return Result{},errPeerUnreachable }
+    port := listener.Addr().(*net.TCPAddr).Port
+    go func(){
+        defer remote.Close()
+        listener.SetDeadline(time.Now().Add(10*time.Second))
+        local,err := listener.AcceptTCP()
+        listener.Close()
+        if err!=nil { return }
+        defer local.Close()
+        local.SetDeadline(time.Now().Add(150*time.Second))
+        done := make(chan struct{},2)
+        go func(){io.Copy(local,remote); done<-struct{}{}}()
+        go func(){io.Copy(remote,local); done<-struct{}{}}()
+        <-done
+    }()
+    return Result{Port:port},nil
 }
 
 func Perform(input string) (Result,error) {
     var r Request
-    if len(input)>46*1024*1024 || json.Unmarshal([]byte(input),&r)!=nil || !groupID.MatchString(r.Group) ||
+    if len(input)>46*1024*1024 || json.Unmarshal([]byte(input),&r)!=nil || r.PeerRoute==nil { return Result{},errors.New("invalid peer request") }
+    if r.Action=="openSSH" { return openSSH(r) }
+    if !groupID.MatchString(r.Group) ||
         !secret.MatchString(r.Password) {return Result{},errors.New("invalid project request")}
     u,err:=url.Parse(r.URL)
     if err!=nil || u.Scheme!="wss" || u.Hostname()=="" || u.User!=nil || u.Path!="/remote-access/api/ssh/stream" ||
@@ -136,17 +127,9 @@ func Perform(input string) (Result,error) {
     // Never inherit the process HTTP proxy or forward account credentials.
     transport:=&http.Transport{}
     if len(headers)!=1 || headers.Get("X-Aglit-Remote-Session")=="" {return Result{},errors.New("invalid project headers")}
-    if r.PeerRoute!=nil {
-        if u.Host!="peer.invalid" {
-            return Result{},errors.New("invalid private project request")
-        }
-        // TLS is established before any HTTP bytes are written. The signed
-        // upgrade and SMB operation are sent once, even when a candidate fails.
-        transport.DialTLSContext=func(ctx context.Context,_,_ string)(net.Conn,error){
-            return dialPeer(ctx,r.PeerRoute)
-        }
-    } else if !regexp.MustCompile(`^[a-z0-9-]{1,63}\.[a-z0-9-]{1,63}\.ts\.net:(8446|9443)$`).MatchString(u.Host) {
-        return Result{},errors.New("invalid private project origin")
+    if u.Host!="peer.invalid" { return Result{},errors.New("invalid private project origin") }
+    transport.DialTLSContext=func(ctx context.Context,_,_ string)(net.Conn,error){
+        return dialPeer(ctx,r.WireGuardSecret,r.PeerRoute)
     }
     ws,_,err:=websocket.Dial(ctx,r.URL,&websocket.DialOptions{HTTPHeader:headers,HTTPClient:&http.Client{
         Transport:transport,

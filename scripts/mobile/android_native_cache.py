@@ -25,6 +25,7 @@ ANDROID_BUILD_INPUTS = (
     "scripts/mobile/cli-proxy-embed/main.go",
     "scripts/mobile/cli-proxy-embed/pool_loopback.go",
     "packages/mobile-app/native/project-smb/client.go",
+    "packages/mobile-app/native/project-smb/peer/peer.go",
     "packages/mobile-app/native/project-smb/go.mod",
     "packages/mobile-app/native/project-smb/go.sum",
     "scripts/codex/patch-native-memories.py",

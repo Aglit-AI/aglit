@@ -1,3 +1,4 @@
+import {streamKey} from './peer-stream-network';
 import { startWindowsProject } from '../devices/windows-project-transport';
 import { openProjectShare } from '../devices/project-smb-session';
 import { personalDeviceEnrollmentTeam, readEnrolledAccountDevices } from './personal-device-enrollment';
@@ -172,8 +173,8 @@ export class SshTunnelService {
     }
     await this.incoming.close(body.tunnel_id, binding); return { closed: true };
   }
-  async offerStream(tunnelId: string) {
-    return this.incoming.offer(tunnelId);
+  async offerStream(tunnelId: string, peerKey:string) {
+    return this.incoming.offer(tunnelId,peerKey);
   }
   async claimStream(email: string, token: string, sessionId: string, tunnelId: string, projectOnly = false) {
     await this.assertIncoming(email, token, sessionId, projectOnly);
@@ -204,16 +205,17 @@ export class SshTunnelService {
       // The project host matches the signing key to the enrolled computer.
       const deps = {...privateAccountDeviceChannel(this.storage, source, undefined, async () => team),
         nativeDeviceOnly:true, origin:getPublicApiBaseUrl(), consoleOrigin:getAppBaseUrl(), identity};
+      const wg = streamKey();
       const response = await requestPrivateDevice(deps,'openSshTunnel',
-        {purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(25000),authentication,{foreground});
+        {wireguard_key:wg.publicKey,purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(25000),authentication,{foreground});
       if (!response.ok) throw Error('Project source declined the SMB connection');
-      const {tunnel_id,project,privateStream,peerRoute} = await response.json() as {tunnel_id:string; peerRoute?: import("./peer-stream-network").PeerRoute; privateStream?:unknown; project?:{groupId:string;user:string;password:string}};
+      const {tunnel_id,project,peerRoute} = await response.json() as {tunnel_id:string; peerRoute?: import("./peer-stream-network").PeerRoute;  project?:{groupId:string;user:string;password:string}};
       if (typeof tunnel_id !== 'string' || !/^[a-f0-9-]{36}$/.test(tunnel_id)) throw Error('Invalid project session');
       let closing: Promise<void> | undefined;
       closeTunnel = () => closing ??= requestPrivateDevice(deps,'closeSshTunnel',{tunnel_id},AbortSignal.timeout(10000)).then(() => {}, () => {});
       if (project?.groupId !== group || project.user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(project.password))
         throw Error('Invalid project credentials');
-      return { request: await preparePrivateSshWebSocket(deps, tunnel_id, privateStream, peerRoute),
+      return { request: await preparePrivateSshWebSocket(deps, tunnel_id, wg.secret, peerRoute),
         project: { share: group, user: project.user, password: project.password } };
     };
     const transport = startWindowsProject(prepare, identity);
@@ -299,9 +301,10 @@ export class SshTunnelService {
     try {
       const identityFile = await createSshKey(directory, 'identity');
       const public_key = await readSshPublicKey(identityFile);
-      const response = await request('openSshTunnel', { public_key, ...(input.purpose ? { purpose: input.purpose } : {}), ...(input.project_id ? { project_id: input.project_id, client_platform: process.platform } : {}) });
+      const wg = streamKey();
+      const response = await request('openSshTunnel', { wireguard_key:wg.publicKey, public_key, ...(input.purpose ? { purpose: input.purpose } : {}), ...(input.project_id ? { project_id: input.project_id, client_platform: process.platform } : {}) });
       if (!response.ok) throw Error(`SSH tunnel request failed (HTTP ${response.status})`);
-      const result = await response.json() as { tunnel_id: string; peerRoute?: import("./peer-stream-network").PeerRoute; privateStream?: unknown; username: string; host_key: string; project?: { port: number; groupId: string; user: string; password: string } };
+      const result = await response.json() as { tunnel_id: string; peerRoute?: import("./peer-stream-network").PeerRoute;  username: string; host_key: string; project?: { port: number; groupId: string; user: string; password: string } };
       if (!/^[a-f0-9-]{36}$/.test(result.tunnel_id) || !/^[A-Za-z0-9._-]{1,64}$/.test(result.username) || !/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(result.host_key))
         throw Error('Invalid SSH endpoint identity');
       remoteId = result.tunnel_id;
@@ -317,7 +320,7 @@ export class SshTunnelService {
         await fs.writeFile(secretFile, share.password, { flag: 'wx', mode: 0o600 });
         projectMount = { port: share.port, share: share.groupId, user: share.user, secret_file: secretFile };
       }
-      const connection = await openPrivateSshWebSocket(deps, remoteId, result.privateStream, result.peerRoute);
+      const connection = await openPrivateSshWebSocket(deps, remoteId, wg.secret, result.peerRoute);
       socket = connection.socket;
       await identity(true);
       const stream = connection.stream;

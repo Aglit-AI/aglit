@@ -1991,12 +1991,6 @@ export class RemoteAccessService extends EventEmitter {
     return url.origin;
   }
 
-  getPrivateStreamOrigin() {
-    const policy = this.getTeamPeerTailscalePolicy();
-    const origin = this.localTailscaleOrigin;
-    return policy && origin && origin.endsWith('.' + policy.tailnet + ':' + policy.port) ? origin : null;
-  }
-
   public async signPrivateRouteChallenge(origin: string, nonce: string): Promise<string | null> {
     if (this.privateRoutePolicy?.provider !== 'tailscale' || this.localTailscaleOrigin !== origin) return null;
     const { privateKey } = await this.getOrGenerateAppRSAKeypair();
