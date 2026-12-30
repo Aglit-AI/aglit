@@ -87,7 +87,12 @@ export type ChatDialogProps = {
   /** Hide the standard session header (agent avatar + metadata). */
   hideHeader?: boolean;
   /** Optional header rendered only inside the chat pane, not across the stream row. */
-  headerOverride?: ReactNode;
+  draftModelPicker?: import('../shared/ChatModelPicker').ChatModelPickerProps;
+  headerOverride?: ReactNode | ((controls: {
+    settingsId: string | null;
+    employee: ReactNode;
+    blank: boolean;
+  }) => ReactNode);
   /**
    * Dialog layout preset.
    * - `desktop`: default desktop chat layout

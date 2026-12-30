@@ -8,8 +8,6 @@ import { usePageStore } from '../../../stores/pageStore';
 import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import {
   isDesktopStream,
-  isTerminalStream,
-  isFileStream,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
@@ -21,7 +19,6 @@ import {
 import {
   navigateToRemoteScopedChatSession,
   readPreferredRemoteChatSurface,
-  setPreferredRemoteChatDesktopSnapshot,
   setPreferredRemoteChatSurface,
 } from '../../../utils/remoteScopedNavigation';
 import { buildRemoteDesktopStreamSessionId } from '../remoteDesktopSessionIds';
@@ -119,36 +116,8 @@ export function expandMiniChat(chat: MiniChatDescriptor): void {
     usePageStore.getState().setCurrentView('new-chat');
     return;
   }
-  const desktopSessionId = buildRemoteDesktopStreamSessionId({
-    deviceId: chat.deviceId,
-    remoteScoped: true,
-  });
-  const { streams } = useLiveStreamStore.getState();
-  const { selectedStreamIds } = useFocusedLiveStreamStore.getState();
-  const sessionIds = [
-    chat.sessionId,
-    ...(chat.deviceId ? [desktopSessionId] : []),
-  ];
-  const selected = sessionIds
-    .map(sessionId => streams[sessionId]?.[selectedStreamIds[sessionId]])
-    .find(stream => stream && !isTerminalStream(stream) && !isFileStream(stream));
-  const candidates = sessionIds.flatMap(sessionId => {
-    const sessionStreams = streams[sessionId] ?? {};
-    const selected = sessionStreams[selectedStreamIds[sessionId]];
-    return selected && isDesktopStream(selected)
-      ? [selected]
-      : Object.values(sessionStreams).filter(isDesktopStream);
-  });
-  const desktopStream = selected ?? candidates.find(stream => stream.status === 'running');
-  if (desktopStream) {
-    if (chat.deviceId) setPreferredRemoteChatSurface(chat.sessionId, 'desktop');
-    setPreferredRemoteChatDesktopSnapshot(chat.sessionId, desktopStream);
-    useFocusedLiveStreamStore.getState().setSelectedStream({
-      sessionId: chat.sessionId,
-      streamId: desktopStream.streamId,
-    });
-    requestDesktopStreamHandoff(chat, desktopStream.streamId);
-  } else if (readPreferredRemoteChatSurface(chat.sessionId) === 'desktop') {
+  // Expand the conversation. Only the desktop thumbnail requests a viewer handoff.
+  if (readPreferredRemoteChatSurface(chat.sessionId) === 'desktop') {
     setPreferredRemoteChatSurface(chat.sessionId, null);
   }
   runChatPresentationTransition(() => {

@@ -4545,7 +4545,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                               key={`${startIdx + idx}-${phrase}`}
                               type="button"
                               onClick={() => handlePhraseSelect(phrase)}
-                              className="w-full rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-sm font-medium text-white hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words text-left"
+                              className="w-full rounded-lg border border-[var(--aglit-divider)] bg-[var(--aglit-surface-raised)] px-4 py-2 text-sm font-medium text-[var(--aglit-ink)] transition-colors hover:bg-[var(--aglit-new-chat-stage)] whitespace-normal break-words text-left"
                             >
                               <span className="block overflow-hidden [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical]">
                                 "{phrase}"
@@ -4556,7 +4556,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                       );
                     })}
                   </div>
-                  <div className="mt-1 sticky bottom-0 z-10 flex flex-col items-center gap-0.5 bg-slate-950/50 py-0.5">
+                  <div className="mt-1 sticky bottom-0 z-10 flex flex-col items-center gap-0.5 py-0.5">
                     {swipeablePageCount > 1 ? (
                       <div
                         className="flex items-center gap-1.5"
@@ -4570,8 +4570,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                             aria-selected={index === compactCarouselPageIndex}
                             className={`h-1.5 w-1.5 rounded-full transition-all duration-200 ${
                               index === compactCarouselPageIndex
-                                ? 'bg-sky-400 w-2 h-2'
-                                : 'bg-slate-600'
+                                ? 'bg-[var(--aglit-ink)] w-2 h-2'
+                                : 'bg-[var(--aglit-muted-ink)] opacity-40'
                             }`}
                           />
                         ))}
@@ -4588,7 +4588,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                       onClick={handleExamplePrev}
                       disabled={!canStepPrev}
                       aria-disabled={!canStepPrev}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-sky-400/40 disabled:hover:bg-slate-900/70"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--aglit-divider)] bg-[var(--aglit-surface-raised)] text-[var(--aglit-ink)] transition-colors hover:bg-[var(--aglit-new-chat-stage)] disabled:cursor-not-allowed disabled:opacity-40"
                       aria-label={t('chat.timeline.previousExamplePhrases')}
                     >
                       <ChevronLeft className="h-4 w-4" />
@@ -4602,7 +4602,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                           key={key}
                           type="button"
                           onClick={() => handlePhraseSelect(phrase)}
-                          className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-white transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+                          className="w-full rounded-lg border border-[var(--aglit-divider)] bg-[var(--aglit-surface-raised)] px-4 py-2 text-sm font-medium text-[var(--aglit-ink)] transition-colors hover:bg-[var(--aglit-new-chat-stage)] whitespace-normal break-words"
                         >
                           <span className="block overflow-hidden text-left [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical]">
                             "{phrase}"
@@ -4624,7 +4624,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                       onClick={handleExampleNext}
                       disabled={!canStepNext}
                       aria-disabled={!canStepNext}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-sky-400/40 disabled:hover:bg-slate-900/70"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--aglit-divider)] bg-[var(--aglit-surface-raised)] text-[var(--aglit-ink)] transition-colors hover:bg-[var(--aglit-new-chat-stage)] disabled:cursor-not-allowed disabled:opacity-40"
                       aria-label={t('chat.timeline.nextExamplePhrases')}
                     >
                       <ChevronRight className="h-4 w-4" />

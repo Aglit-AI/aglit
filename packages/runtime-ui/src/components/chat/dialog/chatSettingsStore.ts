@@ -27,7 +27,7 @@ export interface SessionSettingsState {
 
 interface ChatSettingsStore {
   sessions: Record<string, SessionSettingsState>;
-  openSettings: (sessionId: string) => void;
+  openSettings: (sessionId: string, activeTab?: ChatSessionSettingsTab) => void;
   closeSettings: (sessionId: string) => void;
   setActiveTab: (sessionId: string, tab: ChatSessionSettingsTab) => void;
   updateSession: (sessionId: string, patch: Partial<SessionSettingsState>) => void;
@@ -78,13 +78,13 @@ export const useChatSettingsStore = create<ChatSettingsStore>()(
   })((set, get) => ({
     sessions: {},
 
-    openSettings: (sessionId: string) => {
+    openSettings: (sessionId: string, activeTab: ChatSessionSettingsTab = 'details') => {
       set(state => {
         const next = ensureSession(sessionId, state.sessions);
         return {
           sessions: {
             ...next,
-            [sessionId]: { ...next[sessionId], isOpen: true },
+            [sessionId]: { ...next[sessionId], activeTab, isOpen: true },
           },
         };
       });

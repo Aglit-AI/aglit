@@ -497,7 +497,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     preservedFrameKey && lastDecodedFrame?.key === preservedFrameKey
       ? lastDecodedFrame.dataUrl
       : null;
-  useEffect(() => {
+  // Restore the scoped frame before the first paint following a tab switch.
+  useLayoutEffect(() => {
     const cached = readPreservedWebRtcFrame(preservedFrameKey);
     setLastDecodedFrame(preservedFrameKey && cached ? {
       key: preservedFrameKey,
@@ -2674,6 +2675,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                     : { height: '100%', width: '100%' }),
             }}
           >
+            {showPreservedDecodedFrame && !isPreview && streamType === 'desktop' && !webRtcUnavailableMessage && (
+              <span role="status" className="pointer-events-none absolute left-2 top-2 z-10 rounded-md bg-black/70 px-2 py-1 text-xs text-white">
+                Last frame · Reconnecting…
+              </span>
+            )}
             {showPreservedDecodedFrame && lastDecodedFrameDataUrl ? (
               <img
                 src={lastDecodedFrameDataUrl}

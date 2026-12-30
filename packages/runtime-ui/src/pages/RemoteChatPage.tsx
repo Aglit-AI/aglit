@@ -62,7 +62,7 @@ import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHead
 import { canGoBackInApp } from '../utils/appHistoryDepth';
 import {
   leaveMiniChatSession,
-  minimizeMiniChatSession,
+  expandMiniChat,
   setExpandedMiniChat,
   clearExpandedMiniChat,
 } from '../components/chat/multi-chat/miniChatNavigation';
@@ -1177,6 +1177,7 @@ const getWorkspaceDeviceIdFromAuthPayload = (payload: unknown): string | null =>
 export type RemoteChatInitialSurface = 'desktop' | 'terminal' | 'file-editor';
 
 interface RemoteChatPageProps {
+
   /** Local submitted content only; never authorizes history or dispatch. */
   localSubmissionPreview?: React.ReactNode;
   onLocalSubmissionResolved?: () => void;
@@ -1731,12 +1732,6 @@ function ResolvedRemoteChatPage({
     setExpandedMiniChat(compactDockChat);
     return () => clearExpandedMiniChat(compactDockChat);
   }, [compactDockChat]);
-  const handleMinimizeCompactChat = useCallback((chat: MiniChatDescriptor) => {
-    minimizeMiniChatSession(chat);
-  }, []);
-  const handleCloseCompactChat = useCallback((chat: MiniChatDescriptor) => {
-    leaveMiniChatSession(chat, { close: true });
-  }, []);
   // Phones: back steps to the previous app page; opened straight from a link,
   // it returns to the page the chat belongs to (Tasks or Chats).
   const handleBackCompactChat = useCallback((chat: MiniChatDescriptor) => {
@@ -6762,8 +6757,10 @@ function ResolvedRemoteChatPage({
             }
             hideHeader={embeddedPanel || Boolean(sessionIdParam)}
             headerOverride={
-              compactDockChat ? (
-                <div className="shrink-0">
+              compactDockChat ? ({ settingsId, employee, blank }) => {
+                const desktop = floatingChatViewport && !isMobileEmbed;
+                const chooseRecipient = desktop && blank && !compactDockChat.taskId && !compactDockChat.hasExplicitTitle;
+                return <div className="shrink-0">
                   <CompactChatHeader
                     chat={compactDockChat}
                     active={
@@ -6771,12 +6768,13 @@ function ResolvedRemoteChatPage({
                         .isRunActive ||
                       compactDockChat.participants.some(participant => participant.isActive)
                     }
-                    onMinimize={floatingChatViewport && !isMobileEmbed ? handleMinimizeCompactChat : undefined}
-                    onClose={floatingChatViewport && !isMobileEmbed ? handleCloseCompactChat : undefined}
+                    onNewRecipient={chooseRecipient ? expandMiniChat : undefined}
+                    settingsId={desktop ? settingsId : null}
+                    employeeControl={desktop && !chooseRecipient ? employee : null}
                     onBack={floatingChatViewport ? undefined : handleBackCompactChat}
                   />
-                </div>
-              ) : undefined
+                </div>;
+              } : undefined
             }
             layout="public"
             initialRemoteSurface={

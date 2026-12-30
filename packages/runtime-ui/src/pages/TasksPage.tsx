@@ -50,7 +50,6 @@ import { TaskReassignForm, type TaskReassignScope } from '../components/tasks/Ta
 import { finishTasksPageTiming } from '../utils/operationsTiming';
 import { FleetHealthButton } from '../components/tasks/FleetHealthDialog';
 import { useNewChatAction } from '../components/chat/new-chat/WindowedChatButton';
-import { ChatWorkspaceControls } from '../components/chat/new-chat/ChatWorkspaceControls';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import { taskMatchesCreator } from '../components/tasks/projectUserFilter';
 import {
@@ -3746,9 +3745,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 <span>New task</span>
               </button>
-              <div className="ml-auto max-[365px]:[&_.aglit-stream-chat-workspace-label]:hidden">
-                <ChatWorkspaceControls />
-              </div>
             </div>
           </div>
           {shouldLoadTasks && <ManifestQueue key={`queues:${JSON.stringify(employeeDirectory.sourceScope)}`} source={employeeDirectory.sourceScope} />}
