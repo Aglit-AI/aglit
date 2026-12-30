@@ -4979,7 +4979,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const displayId = display?.scope === displayScope ? display.id : undefined;
   const lastProject = React.useRef<{ scope: string; surface: typeof selectedProjectSurface } | null>(null);
   const previousSurface = lastProject.current?.scope === displayScope ? lastProject.current.surface : null;
-  const resolvedSurface = (activeChatSessionId ? previousSurface : null) ??
+  const resolvedSurface = (activeChatSessionId ? previousSurface ?? embeddableSurface(activeChatContext?.projectSurface) : null) ??
     selectedProjectSurface ?? (restoringProject ? previousSurface : null);
   const webviews = (projectCatalog ?? []).filter(project =>
     project.enabled && isVisibleRegisteredProject(project) && (!project.requires_mount || project.mountedPath) && embeddableSurface(project.surface)
@@ -4990,15 +4990,21 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     embeddableSurface(project.surface)?.url === currentSurface.url &&
     (activeChatSessionId || registeredProjectId === project.id)
   );
-  const preview = webviews.find(project => project.id === displayId && project !== matching);
+  // A preview changes only the display, never the destination of a new task.
+  const preview = displayId
+    ? webviews.find(project => project.id === displayId && project !== matching)
+    : !currentSurface && !restoringProject ? webviews[0] : undefined;
   const projectSurface = embeddableSurface(preview?.surface ?? resolvedSurface);
   const mountedSurface = projectSurface;
   React.useLayoutEffect(() => {
     lastProject.current = { scope: displayScope, surface: projectSurface };
   }, [displayScope, projectSurface]);
-  const [savedView, setStreamPaneView] = useStreamPaneView(projectSurface);
+  const [defaultView, setStreamPaneView] = useStreamPaneView(projectSurface);
+  const deviceLaunch = readDeviceViewLaunchIntent({ employeeId: activeChatEmployeeId, deviceId: runtimeDeviceId });
   const projectChosen = displayId === 'current' || preview || (matching && matching.id === displayId);
-  const streamPaneView = displayId === 'desktop' ? 'device' : projectChosen ? 'project' : savedView;
+  const streamPaneView = displayId === 'desktop' || isRemoteLaunchedDesktopView ||
+    (!displayId && (deviceLaunch.registeredDeviceId || deviceLaunch.fullscreen))
+    ? 'device' : projectChosen ? 'project' : defaultView;
   const expandedDockChat = useWebChatDockStore(state => Boolean(activeChatIdentityKey &&
     state.chats.some(chat => miniChatIdentityKey(chat) === activeChatIdentityKey)));
   const showConversationTextOnly = conversationPrefersTextOnly &&
