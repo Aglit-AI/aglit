@@ -9,7 +9,7 @@ import { classifyDesktopStreamStartFailure, desktopStreamStartFailureReason, typ
 import { reportLoadFailure, type FailureIds } from '@/utils/failureLog';
 import { useAvatarMonitorPlacement } from '@/components/chat/avatar/AvatarRoom';
 import { isHostDesktopStream } from '../components/chat/live-stream/hostDesktopStream';
-import { EmployeeStreamThumbnail } from '../components/aglit/EmployeeStreamThumbnail';
+import { EmployeeStreamThumbnail, resolveEmployeeDesktopPreview } from '../components/aglit/EmployeeStreamThumbnail';
 import { useCodexVoiceAvailability } from '../hooks/useCodexVoiceAvailability';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeEmployeeId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
 import { reportDevVoice } from '../utils/devVoiceDiagnostics';
@@ -36,6 +36,7 @@ import { ComposerDeviceSelector } from '@/components/chat/live-stream/ComposerDe
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
 import { expandMiniChat } from '../components/chat/multi-chat/miniChatNavigation';
 import { useOpenWindowedChat, useNewChatAction } from '../components/chat/new-chat/WindowedChatButton';
+import { workspacePrompts } from '@/components/chat/new-chat/workspacePrompts';
 import { WorkspaceTabs, type Display } from '@/components/chat/new-chat/WorkspaceTabs';
 import { getDeviceEmployeeEmployeeId, toEmployeeNameFromDevice } from '@/components/aglit/RemoteEmployeeSelector.model';
 import { isVisibleRegisteredProject } from '@/components/chat/new-chat/projectDirectory';
@@ -3146,6 +3147,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       prepareVoice?: boolean;
       provider?: 'codex' | 'claude' | 'gemini';
       focus?: boolean;
+      skipProjectDirectory?: boolean;
     }): Promise<string> => {
       writeDevNewChatDebug({
         stage: 'createSessionStart',
@@ -3161,7 +3163,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       const resolvedAutoApproveTools =
         typeof options?.autoApproveTools === 'boolean' ? options.autoApproveTools : false;
       const resolvedInitEmployeeId = installedLaunchEmployeeId || sessionLaunchEmployeeId;
-      const workingDirectory = selectedProjectDirectory;
+      const workingDirectory = options?.skipProjectDirectory ? null : selectedProjectDirectory;
       if (
         !resolvedInitEmployeeId ||
         (resolvedInitEmployeeId === ROOT_EMPLOYEE_ID && !endpointRootAssistantReady)
@@ -5194,7 +5196,9 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
         : null);
       open();
     };
-    desktopTabs.push({ id: `device:${host}`, label: name, open: () => select() });
+    const computer = headerSelectorDevices.find(device => device.deviceId === host);
+    const { src } = resolveEmployeeDesktopPreview(computer ?? { deviceId: host, deviceName: name });
+    desktopTabs.push({ id: `device:${host}`, label: name, previewSrc: src, open: () => select() });
     // A simulator ID is local to its host. Never route it as a computer or a chat recipient.
     const devices = new Map(attached.map(device => [device.deviceId, device]));
     if (host === runtimeDeviceId || (useLocalDesktopTransport && host === activeDesktop)) {
@@ -5205,7 +5209,8 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     for (const device of devices.values()) {
       if (device.platform !== 'ios' && device.platform !== 'android') continue;
       desktopTabs.push({
-        id: `mobile:${host}:${device.deviceId}`, label: device.displayName, host: name, mobile: true,
+        id: `mobile:${host}:${device.deviceId}`, label: device.displayName, host: name,
+        mobile: { hostId: host, deviceId: device.deviceId },
         open: () => select(device),
       });
     }
@@ -5268,6 +5273,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   });
   const projects = webviews.map(project => ({
     id: project.id, label: project.surface?.title || project.name,
+    website: embeddableSurface(project.surface)?.url,
     open: () => {
       setDisplay({ scope: displayScope, id: project.id });
       if (project === matching) setStreamPaneView('project');
@@ -5275,15 +5281,35 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     },
   }));
   if (currentSurface && !matching) projects.push({
-    id: 'current', label: currentSurface.title,
+    id: 'current', label: currentSurface.title, website: currentSurface.url,
     open: () => { setDisplay({ scope: displayScope, id: 'current' }); setStreamPaneView('project'); },
   });
 
   const displayTabs = showTabs && <WorkspaceTabs
     desktops={desktopTabs}
+    onStartChat={async key => {
+      if (!Object.prototype.hasOwnProperty.call(workspacePrompts, key)) {
+        throw new Error('Unknown workspace prompt.');
+      }
+      const scope = useRemoteScopeStore.getState().cacheEpoch;
+      const isCurrent = () => useWebChatDockStore.getState().accountScopeKey === submissionAccount &&
+        useRemoteScopeStore.getState().cacheEpoch === scope && projectTargetKeyRef.current === projectTargetKey;
+      if (!isCurrent()) throw new Error('The workspace changed.');
+      const sessionId = await createSession({ focus: false, skipProjectDirectory: true, autoApproveTools: false });
+      const owner = getCreatedSessionEmployeeId(sessionId, chatTarget);
+      if (!owner || !isCurrent()) throw new Error('The workspace changed.');
+      const result = await runtimeAPI.sendMessage(workspacePrompts[key], owner, sessionId, {
+        deviceId: effectiveRemoteDeviceId ?? undefined,
+        clientMessageId: crypto.randomUUID(),
+      });
+      if (!result.success) throw new Error('Could not send the workspace prompt.');
+      if (!isCurrent()) return;
+      openChatViewForSession(sessionId, { mode: 'text', employeeId: owner,
+        deviceId: effectiveRemoteDeviceId ?? undefined, fullScreen: true });
+    }}
     projects={projects}
     active={projectPending ? '' : projectSurfaceShown ? preview?.id ?? matching?.id ?? 'current' : mobileId ? `mobile:${activeDesktop}:${mobileId}` : `device:${activeDesktop}`}
-  >{projectControls}</WorkspaceTabs>;
+  />;
   return (
     <NewChatWorkspace
       hasConversation={Boolean(activeChatSessionId)}

@@ -1218,9 +1218,9 @@ export function WebChatDock({
     : chats;
 
   return (
-    <>
-    <div className="aglit-chat-footer-actions fixed bottom-4 left-2 z-[120]">
-      <ChatWorkspaceControls tone="dark" />
+    <div className="aglit-chat-dock-layout pointer-events-none fixed bottom-0 left-0 z-[120] flex items-end justify-end">
+    <div className="aglit-chat-footer-actions pointer-events-auto mb-4 ml-2 shrink-0">
+      <ChatWorkspaceControls />
     </div>
     <section
       ref={scrollContainerRef}
@@ -1341,6 +1341,6 @@ export function WebChatDock({
         />
       </div>
     </section>
-    </>
+    </div>
   );
 }

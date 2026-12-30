@@ -7332,16 +7332,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         item.employeeId === employeeId && (item.deviceId ?? null) === (effectiveRemoteDeviceId ?? null))
     : undefined);
   const showTodoReassign = !emptyWindow && !!(chatModelPicker && canUseSessionActions && employeeId && settingsSessionId);
-  const employeeControl = typeof headerOverride === 'function' && showTodoReassign ? (
-    <TaskReassignForm
-      key={settingsSessionId}
-      compact
-      currentEmployeeName={resolvedAgentName}
-      disabled={chatModelPicker.disabled || Boolean(message)}
-      taskId={linkedTaskId ?? undefined}
-      scope={{ deviceId: effectiveRemoteDeviceId ?? undefined, employeeId, sessionId: settingsSessionId }}
-    />
-  ) : null;
   const visibleCollapsedStreams = useMemo(
     () => getVisibleCollapsedStreams({
       orderedStreams,
@@ -7889,7 +7879,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ) : null;
 
   const chatHeader = typeof headerOverride === 'function' ? headerOverride({
-    settingsId: settingsSessionId, employee: employeeControl, blank: !sessionForTimeline.messages?.length,
+    settingsId: settingsSessionId, blank: !sessionForTimeline.messages?.length,
   }) : headerOverride ? (
     headerOverride
   ) : !hideHeader ? (

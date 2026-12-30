@@ -1,4 +1,4 @@
-import { type ReactNode, type KeyboardEvent } from 'react';
+import { type KeyboardEvent } from 'react';
 
 import { ChevronLeft, Settings, Maximize2, Minimize2, X } from 'lucide-react';
 
@@ -23,7 +23,6 @@ type CompactChatHeaderProps = {
   chat: MiniChatDescriptor;
   onNewRecipient?: (next: MiniChatDescriptor) => void;
   settingsId?: string | null;
-  employeeControl?: ReactNode;
   defaultStarred?: boolean;
   density?: CompactChatHeaderDensity;
   attention?: MiniChatAttention;
@@ -42,7 +41,6 @@ export function CompactChatHeader({
   defaultStarred,
   onNewRecipient,
   settingsId,
-  employeeControl,
   density = 'default',
   attention = null,
   loadTaskMetadata = true,
@@ -91,7 +89,7 @@ export function CompactChatHeader({
 
   return (
     <header
-      className={`${isMini ? 'aglit-mini-chat-header' : ''} relative flex shrink-0 items-center border-b transition-colors ${
+      className={`${isMini ? 'aglit-mini-chat-header' : 'aglit-expanded-chat-header'} relative flex shrink-0 items-center border-b transition-colors ${
         isMini ? 'h-11 gap-2 pl-3.5 pr-2' : 'h-14 gap-3 px-3'
       } ${isMinimizedBar ? 'cursor-pointer' : ''} ${
         showDarkAttention
@@ -179,7 +177,6 @@ export function CompactChatHeader({
       {attention && attention !== 'reply' ? (
         <ChatStatusBadge status={attention} inverted={showDarkAttention} />
       ) : null}
-      {employeeControl}
       {settingsId && !isMinimizedBar && (
         <button type="button" title="Chat settings" aria-label="Chat settings"
           className={buttonClassName} onClick={() => openSettings(settingsId, 'settings')}>
