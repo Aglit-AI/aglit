@@ -7,29 +7,12 @@ import { isLocalPage, localPageFrameUrl, localPageOrigin, useProjectPageRelay } 
 
 export type StreamPaneView = 'project' | 'device';
 
-const viewKey = (url: string) => `aglit:project-surface-view:${url}`;
-
-/** Remembers, per project page, whether this viewer last looked at the project or the device. */
+// A fresh visit starts on the project. Manual switches last for this visit only.
 export function useStreamPaneView(surface: ProjectSurface | null): [StreamPaneView, (view: StreamPaneView) => void] {
   const [chosen, setChosen] = useState<{ url: string; view: StreamPaneView } | null>(null);
   if (!surface) return ['device', () => {}];
-  let view: StreamPaneView = 'project';
-  if (chosen?.url === surface.url) view = chosen.view;
-  else {
-    try {
-      if (window.localStorage.getItem(viewKey(surface.url)) === 'device') view = 'device';
-    } catch {
-      // Storage can be blocked; the choice then lasts for this page only.
-    }
-  }
-  return [view, next => {
-    setChosen({ url: surface.url, view: next });
-    try {
-      window.localStorage.setItem(viewKey(surface.url), next);
-    } catch {
-      // See above.
-    }
-  }];
+  return [chosen?.url === surface.url ? chosen.view : 'project',
+    view => setChosen({ url: surface.url, view })];
 }
 
 /** A page on the Console's own origin could reach the Console through allow-same-origin. */
