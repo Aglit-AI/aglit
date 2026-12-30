@@ -115,6 +115,8 @@ export type ChatDialogProps = {
   providerArgs?: string[];
   containerClassName?: string;
   onSessionIdChange?: (sessionId: string | null) => void;
+  /** Keep a blank composer mounted until the first turn reaches the provider. */
+  waitForFirstTurn?: boolean;
   /**
    * Callback fired after a chat is successfully deleted.
    * Use this to handle navigation (e.g., close webview on mobile, redirect on web).

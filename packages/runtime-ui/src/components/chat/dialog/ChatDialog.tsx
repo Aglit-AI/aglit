@@ -2768,7 +2768,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setQueuedMessages,
     setQueuedPendingCount,
   ]);
+  const [startedSessionId, setStartedSessionId] = useState<string | null>(null);
   const { handleStream, queueMessageToSession, appendQueuedMessageLocally } = useChatInput({
+    onTurnStarted: props.waitForFirstTurn ? setStartedSessionId : undefined,
     conversationScope: effectiveRemoteDeviceId
       ? { deviceId: effectiveRemoteDeviceId, employeeId }
       : undefined,
@@ -5317,8 +5319,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!onSessionIdChange) {
       return;
     }
-    onSessionIdChange(currentSession?.id ?? sessionId ?? null);
-  }, [currentSession?.id, onSessionIdChange, sessionId]);
+    // A newly allocated session can still be empty and unreadable. Navigating
+    // at that point discards the composer that owns failure and draft recovery.
+    const id = currentSession?.id ?? sessionId ?? null;
+    if (props.waitForFirstTurn && id !== startedSessionId) return;
+    onSessionIdChange(id);
+  }, [currentSession?.id, onSessionIdChange, sessionId, props.waitForFirstTurn, startedSessionId]);
 
   useEffect(() => {
     lastPartialRef.current = '';
