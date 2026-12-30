@@ -2624,7 +2624,6 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-stream-stage
 .aglit-new-chat-desktop-frame > .aglit-display-tabs {
   margin-right: var(--aglit-new-chat-panel-width);
   height: 3.5rem;
-  background: var(--aglit-new-chat-stage);
 }
 
 .aglit-new-chat-desktop-frame > .aglit-display-tabs nav {
@@ -2652,14 +2651,22 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame > .aglit-di
 }
 
 .aglit-display-tabs nav button[aria-pressed='true'] {
-  background: #d1fae5;
-  color: #065f46;
-  box-shadow: inset 0 0 0 1px #10b98166;
+  background: #e4eeff;
+  color: #2b4163;
+}
+
+.dark .aglit-display-tabs nav {
+  background: #1b1b1d;
+}
+
+.dark .aglit-display-tabs nav button[aria-pressed='false']:not(:hover) {
+  color: #afb4bf;
+  background: transparent;
 }
 
 .dark .aglit-display-tabs nav button[aria-pressed='true'] {
-  background: #15483e;
-  color: #a7f3d0;
+  background: #2b4163;
+  color: #e4eeff;
 }
 
 .aglit-new-chat-stream-stage.is-chat-open,
