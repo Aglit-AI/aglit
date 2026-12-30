@@ -37,13 +37,16 @@ async function macDesktopSpace(packagePath,node,stateRoot,otherWriter){
   const build=packagePath==='packages/desktop-app'&&node.key==='mac/desktop-cli-build'&&node.command==='build';
   const writer=macStagingWriter(packagePath,node.key);
   const competing=writer&&otherWriter(writer);
-  if(!build&&!competing)return;
+  const ios=writer==='iOS'&&node.command==='build:staging:ios';
+  if(!build&&!ios&&!competing)return;
   const {RUNNING_RESERVE_BYTES}=require('../../../scripts/deploy/pipeline-disk-budget.cjs');
   // On Brian, iOS rebuilt 4.4 GB of compiler outputs plus a 4.5 GB source projection
   // while Desktop was staging. Both passed separate checks and hit the live
   // floor. Budget both writers when they overlap, in either admission order.
-  const required=RUNNING_RESERVE_BYTES+5_000_000_000+(competing?9_000_000_000:0);
-  const label=competing?'concurrent Mac Desktop and iOS builds':'Mac Desktop build';
+  // Even without Desktop, a cold iOS archive starting at 16.49 GB
+  // exhausted the reserve before linking. Include its own workspace.
+  const required=RUNNING_RESERVE_BYTES+(competing?14_000_000_000:ios?9_000_000_000:5_000_000_000);
+  const label=competing?'concurrent Mac Desktop and iOS builds':ios?'Staging iOS build':'Mac Desktop build';
   for(const root of new Set([require('node:os').homedir(),stateRoot])){
     const disk=await fs.promises.statfs(root).catch(()=>null);
     const free=disk&&disk.bavail*disk.bsize;

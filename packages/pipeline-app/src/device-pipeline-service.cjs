@@ -1771,6 +1771,18 @@ function createDevicePipelineService(options = {}) {
       if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
       delete command.capacityRetryAt;
       if((value.gates[node.key]??node.enabledByDefault)===false&&!isRunPromoted(run,node.key)){command.waitReason=node.manualApproval===true?'Awaiting manual approval':'Stage paused';continue;}
+      // A newer release can retire the manual gate while its prerequisite
+      // is still deferred. Do not backfill a package with no remaining consumer.
+      if(!run.deployment&&!command.attempts.length&&!command.retainedRetryAttemptId&&
+          !isRunPromoted(run,node.key)&&!neededByApproved.has(node.key)&&
+          openRuns.isPreGateBuild(value,run,node,isRunPromoted)&&
+          run.nodes.filter(next=>next.needs.includes(node.key)).every(next=>{
+            const gate=run.commands.find(item=>item.id===next.key);
+            return gate?.status==='skipped'&&gate.reason?.startsWith('Newer candidate available: ');
+          })){
+        command.status='skipped';command.reason='Superseded before Production build';
+        delete command.waitReason;delete command.deferredForNewerAt;continue;
+      }
       // Desktop's production build ran after every Staging publish and held the
       // Mac lane about 5.5 min while the next commit waited (2026-11-26). While a
       // newer commit waits, set it aside: the run parks at its gate and frees
