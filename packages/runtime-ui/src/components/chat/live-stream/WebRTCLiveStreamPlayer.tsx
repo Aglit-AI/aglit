@@ -1698,12 +1698,21 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     hasConnectedRemoteVideoTrack,
     webRtcUnavailableMessage,
   });
+  // A decoded track may still be hidden during negotiation. Keep the phone
+  // status visible until the video itself is visible, even if a track exists.
+  const phoneDesktop = phoneSizedViewer && streamType === 'desktop';
   const effectiveSuppressStatusOverlay =
     suppressSnapshotFallbackStatus ||
-    (suppressStatusOverlay && hasRenderableVideo) ||
-    (mobileClient && hasRenderableVideo && Boolean(fallbackFramePath || webRtcRemoteStream));
+    (!phoneDesktop && hasRenderableVideo && (suppressStatusOverlay || mobileClient));
   const showStatusOverlay =
     !effectiveSuppressStatusOverlay && !isPreview && !shouldRevealVideoSurface;
+  const [slowConnection, setSlowConnection] = useState(false);
+  useEffect(() => {
+    setSlowConnection(false);
+    if (!phoneDesktop || !showStatusOverlay || webRtcUnavailableMessage) return;
+    const timer = window.setTimeout(() => setSlowConnection(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [phoneDesktop, showStatusOverlay, webRtcUnavailableMessage, mediaScopeKey, preservedFrameKey]);
   // Touch, pen, mouse and trackpad each fire several events per press; run Retry or Reconnect once.
   const retryActivatedAtRef = useRef(0);
   const activateRetryConnection = () => {
@@ -1722,7 +1731,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         <Loader2 className="h-6 w-6 animate-spin" aria-hidden />
       ) : null}
       <span role="status" className="text-xs">{webRtcUnavailableMessage || connectingStatusText}</span>
-      {webRtcUnavailableMessage && onRetryConnection ? (
+      {(webRtcUnavailableMessage || slowConnection) && onRetryConnection ? (
         <button
           type="button"
           data-dock-action="true"
@@ -2756,7 +2765,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             <div className={`pointer-events-none absolute inset-0 z-20 flex justify-center text-white ${
               showPreservedDecodedFrame
                 ? centerConnectionNotice ? 'items-center' : 'items-end pb-3'
-                : 'items-center bg-black'
+                : phoneDesktop
+                  ? 'items-center bg-[var(--aglit-new-chat-canvas,var(--aglit-surface))]'
+                  : 'items-center bg-black'
             }`}>
               {statusOverlay}
             </div>
