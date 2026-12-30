@@ -27,16 +27,28 @@ const stagingSnapshotStep=(packagePath,node)=>Boolean(node&&node.manualApproval!
   typeof node.command==='string'&&stagingSnapshotSteps.get(packagePath+'/'+node.key)===node.command);
 // A Mac Desktop build admitted at 12.39 GB crossed the 10 GB live floor
 // in five minutes. Leave room for packaging before taking native custody.
-async function macDesktopSpace(packagePath,node,stateRoot){
-  if(process.platform!=='darwin'||packagePath!=='packages/desktop-app'||
-      node.key!=='mac/desktop-cli-build'||node.command!=='build'||node.shellCommand)return;
+function macStagingWriter(packagePath,key) {
+  if(packagePath==='packages/mobile-app'&&key==='ios/build')return 'iOS';
+  if(packagePath==='packages/desktop-app'&&['mac/desktop-cli-build','mac/desktop-cli-staging',
+      'mac/desktop-cli-verify-staging','mac/desktop-cli-publish-staging'].includes(key))return 'Desktop';
+}
+async function macDesktopSpace(packagePath,node,stateRoot,otherWriter){
+  if(process.platform!=='darwin'||node.shellCommand)return;
+  const build=packagePath==='packages/desktop-app'&&node.key==='mac/desktop-cli-build'&&node.command==='build';
+  const writer=macStagingWriter(packagePath,node.key);
+  const competing=writer&&otherWriter(writer);
+  if(!build&&!competing)return;
   const {RUNNING_RESERVE_BYTES}=require('../../../scripts/deploy/pipeline-disk-budget.cjs');
-  const required=RUNNING_RESERVE_BYTES+5_000_000_000;
+  // On Brian, iOS rebuilt 4.4 GB of compiler outputs plus a 4.5 GB source projection
+  // while Desktop was staging. Both passed separate checks and hit the live
+  // floor. Budget both writers when they overlap, in either admission order.
+  const required=RUNNING_RESERVE_BYTES+5_000_000_000+(competing?9_000_000_000:0);
+  const label=competing?'concurrent Mac Desktop and iOS builds':'Mac Desktop build';
   for(const root of new Set([require('node:os').homedir(),stateRoot])){
     const disk=await fs.promises.statfs(root).catch(()=>null);
     const free=disk&&disk.bavail*disk.bsize;
-    if(!Number.isSafeInteger(free)||free<0)return 'Waiting for Mac Desktop disk inventory';
-    if(free<required)return 'Waiting for Mac Desktop build space: '+free+' bytes free, '+required+' required including reserve';
+    if(!Number.isSafeInteger(free)||free<0)return 'Waiting for '+label+' disk inventory';
+    if(free<required)return 'Waiting for '+label+' space: '+free+' bytes free, '+required+' required including reserve';
   }
 }
 // On the Windows runner a Desktop build wrote 4.90 GB under the home cache.
@@ -534,6 +546,7 @@ function createExternalNodeService(deps,options){
     saveRow(row);
     return row.runOrigin;
   }
+  const checkingMacSpace=new Set();
   async function prepare(row){
     const input=row.request,verified=row.verified;let grant;try{grant=authorization(row.authorizationId);verify(grant,verified);}catch(error){row.status='failed';row.closureConfirmed=true;row.reason='Native authorization unavailable before admission';row.completedAt=instant();saveRow(row);index.active=index.active.filter(id=>id!==row.id);save();return publicReceipt(row);}
     if(deps.isDraining())return publicReceipt(row);
@@ -619,7 +632,17 @@ function createExternalNodeService(deps,options){
       if(input.kind==='command'){
         const command=node.shellCommand??JSON.parse(await deps.source(repository,(packagePath==='.'?'':packagePath+'/')+'package.json',input.sourceCommit)).scripts?.[node.command];
         if(typeof command!=='string'||sha(command)!==input.scriptSha256)throw Error('Frozen native command differs');
-        const wait=await macDesktopSpace(packagePath,node,deps.stateRoot)||await windowsDesktopSpace(packagePath,node,deps.stateRoot);
+        // Claim the estimate synchronously before statfs. Simultaneous checks
+        // must see a first writer, without both deferring to each other.
+        if(process.platform==='darwin'&&macStagingWriter(packagePath,node.key))checkingMacSpace.add(row.id);
+        const otherWriter=writer=>index.active.some(id=>{
+          if(id===row.id)return false;
+          const active=readRow(id);
+          if(active.status!=='running'&&!checkingMacSpace.has(id))return false;
+          const other=macStagingWriter(active.packagePath,active.nodeKey);
+          return other&&other!==writer;
+        });
+        const wait=await macDesktopSpace(packagePath,node,deps.stateRoot,otherWriter)||await windowsDesktopSpace(packagePath,node,deps.stateRoot);
         if(wait){
           row.status='waiting';row.reason=wait;row.closureConfirmed=true;
           row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
@@ -817,7 +840,7 @@ function createExternalNodeService(deps,options){
       }
       // Persist before slow source work. A generation lost mid-preparation must
       // hold this immutable attempt rather than replay an uncertain mutation.
-      row.status='preparing';row.preparationStartedAt=instant();saveRow(row);preparing.add(id);try{await prepare(row);}finally{preparing.delete(id);}
+      row.status='preparing';row.preparationStartedAt=instant();saveRow(row);preparing.add(id);try{await prepare(row);}finally{checkingMacSpace.delete(id);preparing.delete(id);}
     }else if(row.status==='preparing'&&row.preparationStartedAt){row.status='interrupted';row.reason='Native preparation generation ended without a positive closure receipt';row.closureConfirmed=false;saveRow(row);}
   }}
   function close(){// Native commands and uncertain rows survive an API generation.
