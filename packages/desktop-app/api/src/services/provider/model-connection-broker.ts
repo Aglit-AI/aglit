@@ -1,3 +1,4 @@
+import type { RuntimeApi } from '@aglit-ai/types';
 import { selectModelConnection } from '@aglit-ai/runtime-api/provider/model-connections';
 import { PathManager } from '../../utils/path-manager';
 import { createServer } from 'node:http';
@@ -41,6 +42,23 @@ export async function resolveUserModelConnectionId(storage: FileStorageManager, 
   return (await resolveUserModelConnection(storage, provider, useModelProxy, endpointId)).id;
 }
 
+// Reuse only an exact, selected team pool from this discovery call. Never
+// cache grants across requests. Refusals still go through normal failover.
+function selectedCodexPool(
+  view: RuntimeApi.ModelConnectionSnapshot,
+  id: string | undefined, model: string,
+) {
+  if (!isTeamPoolConnectionId(id) || view.selection.status !== 'selected' ||
+      view.selection.connection_id !== id) return;
+  const pool = view.connections.find(c => c.id === id && c.available &&
+    c.models.some(m => m.id === model && m.provider === 'codex'));
+  if (!pool) return;
+  const route = pool.routing_connection_id ?? id;
+  const rejected = state.__aglitUserModelBrokerV1?.rejectedModels;
+  if ((rejected?.get(JSON.stringify([route, model])) ?? 0) > Date.now()) return;
+  return { id, routing_connection_id: route };
+}
+
 export async function discoverExplicitModelRoute(storage: FileStorageManager, options: {
   model: string;
   provider?: string;
@@ -61,7 +79,7 @@ export async function discoverExplicitModelRoute(storage: FileStorageManager, op
     if (!connectionId && isTeamPoolConnectionId(preferred)) {
       const pool = await service.preferredTeamModel(preferred, options.model, options.provider);
       if (pool) {
-        return { provider: options.provider, availableModels: [...new Set(pool.connections
+        return { provider: options.provider, admittedPool: selectedCodexPool(pool, preferred, options.model), availableModels: [...new Set(pool.connections
           .filter(c => c.id === preferred).flatMap(c => c.models.map(m => m.id)))].sort() } as const;
       }
     }
@@ -114,7 +132,9 @@ export async function discoverExplicitModelRoute(storage: FileStorageManager, op
   if (!provider || providers.length !== 1) {
     return { reason: providers.length > 1 ? 'ambiguous_provider' : 'model_unavailable', availableModels } as const;
   }
-  return { provider, availableModels } as const;
+  const admittedPool = options.provider === 'codex' && poolModel
+    ? selectedCodexPool(snapshot, connectionId, options.model) : undefined;
+  return { provider, availableModels, admittedPool } as const;
 }
 
 export async function getModelProxyAvailabilityHint(

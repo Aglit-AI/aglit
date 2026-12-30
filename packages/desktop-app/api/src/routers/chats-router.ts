@@ -1863,6 +1863,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         employeeId: normalizedEmployeeId,
         provider: delegator ? undefined : provider,
         model: delegator ? undefined : model,
+        reasoningEffort: delegator || oncall ? undefined : req.body?.reasoningEffort,
         context: delegator ? undefined : context,
         userInitiated: delegator ? true : userInitiated,
         remotelyInitiated: delegator ? true : remotelyInitiated,

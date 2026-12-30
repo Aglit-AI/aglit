@@ -975,7 +975,7 @@ async function managementCommand(configPath, control, command, argument, values,
     }
     const workingDirectory = !values.chat && process.env.AGLIT_CLI_CHAT_LOCAL_ONLY !== '1' ? process.cwd() : undefined;
     const initializeChat = !values.chat && (hints || configureChat || workingDirectory !== undefined || Boolean(values._forwardedSourceSessionId));
-    const applySettings = values.chat ? configureChat : reasoningEffort !== undefined || Boolean(connectionId);
+    let applySettings = values.chat ? configureChat : reasoningEffort !== undefined || Boolean(connectionId);
     const record=require('./chat-receipts.cjs').record;
     const input=[values.chat||null,message,sourceSessionLabel,values.provider,model,reasoningEffort,workingDirectory,...(hints ? [hints] : []),...(connectionId ? [{connectionId}] : [])];
     const previous=record(configPath,employee,messageId,input);
@@ -986,7 +986,12 @@ async function managementCommand(configPath, control, command, argument, values,
       process.stderr.write('Initializing chat for request '+messageId+'\n');
       const initialized = await request({method:'POST',path:'/chats/init',
         body:{employeeId:employee,focus:false,clientRequestId:messageId,...(hints ? {hints} : {}),...(provider ? {provider} : {}),...(model ? {model} : {}),
+          ...(reasoningEffort && !connectionId ? {reasoningEffort} : {}),
           ...(workingDirectory ? {workingDirectory} : {})}});
+      // Older runtimes do not confirm the override. Keep their explicit settings
+      // write, and always verify separately when a specific account was requested.
+      if (!connectionId && reasoningEffort && initialized.reasoningEffort === reasoningEffort &&
+          initialized.provider === provider && initialized.model === model) applySettings = false;
       if (hints && JSON.stringify(initialized.hints)!==JSON.stringify(hints))
         throw Error('The destination did not confirm this hint schedule. No message was sent.');
       chatId = id(initialized.sessionId,'initialized chat');
