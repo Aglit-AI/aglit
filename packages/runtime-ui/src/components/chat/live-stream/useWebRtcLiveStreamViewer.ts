@@ -1657,11 +1657,24 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
       const standbyBinding = viewerBindingKeyRef.current;
-      const standbyKey = !captureSpeakerAudio &&
-        isRemoteBrowserContext() && verifiedSelectedDesktop && deviceId && standbyBinding &&
-        !registeredDeviceId && !viewerMicrophoneEnabled && !webAuthnEnabled
-        ? directDesktopStandbyKey(deviceId, standbyBinding)
-        : null;
+      // Selecting a different display leaves the chat on the original computer.
+      // Bind secondary peers to both the page and their own signed admission.
+      const primary = scope.deviceId;
+      const canPark = !captureSpeakerAudio && isRemoteBrowserContext() &&
+        !registeredDeviceId && !viewerMicrophoneEnabled && !webAuthnEnabled &&
+        isDeviceScopedRemoteDesktopStream({ deviceId, sessionId, streamType: normalizedStreamType });
+      const secondary = canPark && primary && deviceId && deviceId !== primary &&
+        scope.authReady && scope.activeContext?.deviceId === primary && getRemoteDeviceId() === primary
+        ? await import('../../../api/scoped-remote-request') : null;
+      if (instanceToken !== webRtcInstanceTokenRef.current) return;
+      const currentStandbyKey = (admission?: object): string | null => {
+        if (!canPark || !deviceId || !standbyBinding) return null;
+        if (verifiedSelectedDesktop) return directDesktopStandbyKey(deviceId, standbyBinding);
+        const generation = secondary?.desktopConnectionGeneration(deviceId, admission);
+        return generation ? directDesktopStandbyKey(deviceId,
+          JSON.stringify([primary, generation, standbyBinding])) : null;
+      };
+      let standbyKey = currentStandbyKey();
       let standby = standbyKey ? await takeDirectDesktopPeer(standbyKey) : null;
       if (standby && deviceId && standbyBinding) {
         const isCurrentStandby = () => {
@@ -1669,8 +1682,8 @@ export const useWebRtcLiveStreamViewer = ({
           return instanceToken === webRtcInstanceTokenRef.current &&
             viewerBindingKeyRef.current === standbyBinding &&
             document.visibilityState === 'visible' && readDocumentVisibility() &&
-            current.authReady && current.deviceId === deviceId && current.activeContext?.deviceId === deviceId &&
-            getRemoteDeviceId() === deviceId && directDesktopStandbyKey(deviceId, standbyBinding) === standbyKey;
+            current.authReady && current.deviceId === primary && current.activeContext?.deviceId === primary &&
+            getRemoteDeviceId() === primary && currentStandbyKey() === standbyKey;
         };
         const closeStaleStandby = (peer: RTCPeerConnection) => {
           peer.close();
@@ -1757,6 +1770,7 @@ export const useWebRtcLiveStreamViewer = ({
       if (!webrtcSessionId) {
         throw new Error('viewer session id missing');
       }
+      if (secondary && !standby) standbyKey = currentStandbyKey(createBody);
       const watchOnly = webrtcSessionId.startsWith('rdw-watch-');
       const resolvedWebRtcChatSessionId =
         typeof (createBody as any)?.chatSessionId === 'string' &&

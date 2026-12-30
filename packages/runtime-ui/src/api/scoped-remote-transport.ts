@@ -110,6 +110,17 @@ type Session = ScopedConnection;
 // Explicit request scopes cannot borrow the selected page's mutable credentials.
 // Keep handshakes per account/device/runtime chat; never commit them to page bootstrap state.
 const sessions = new Map<string, Promise<Session>>();
+// Only a successful, authenticated desktop admission can enable standby. Identify
+// that exact connection without exposing its credentials or keeping it alive.
+const desktopAdmissions = new WeakMap<object, number>();
+let nextAdmission = 0;
+function desktopConnectionGeneration(deviceId: string, admission?: object): number | null {
+  const pending = sessions.get(JSON.stringify([deviceId, null]));
+  if (!pending || !sessionAccount || sessionAccount !== getRemoteUserEmail()?.trim().toLowerCase()) return null;
+  const generation = desktopAdmissions.get(pending);
+  if (!generation || (admission && desktopAdmissions.get(admission) !== generation)) return null;
+  return generation;
+}
 // A background thumbnail or restored chat can share a recent enrollment denial.
 // Interactive connections always get their own attempt.
 const passiveDenials = new Map<string, { epoch: number; until: number; error: unknown }>();
@@ -720,6 +731,13 @@ async function requestScopedRemote<T>(
       ...(sessionRejected ? { code: SCOPED_CHAT_SESSION_REJECTED } : {}),
     });
   }
+  if (method === 'POST' && /\/remote-desktop\/webrtc\/(?:connect|sessions)\/?$/.test(pathname) &&
+      typeof result?.sessionId === 'string' && session.deviceId === scope.deviceId &&
+      sessions.get(interactiveKey) === pending && getScopeEpoch() === requestEpoch) {
+    const generation = desktopAdmissions.get(pending) ?? ++nextAdmission;
+    desktopAdmissions.set(pending, generation);
+    desktopAdmissions.set(result, generation);
+  }
   const chatRead = options?.protectedChatRead;
   const conversation = (result?.conversation ?? result?.chat) as SessionConversation | undefined;
   const exactChatPath = chatRead && new URL(path, window.location.origin).pathname ===
@@ -823,5 +841,5 @@ function pairWithoutCode(deviceId: string): Promise<boolean> {
   }
   return pending;
 }
-return { getTeamApprovalKeys, pairWithoutCode, rememberVerifiedTeamConnection, requestScopedRemoteJson, requestScopedRemoteRaw };
+return { desktopConnectionGeneration, getTeamApprovalKeys, pairWithoutCode, rememberVerifiedTeamConnection, requestScopedRemoteJson, requestScopedRemoteRaw };
 }

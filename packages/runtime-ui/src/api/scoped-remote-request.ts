@@ -22,6 +22,7 @@ const transport = createScopedRemoteTransport({
   rememberWarmChatRead, warmChatReadInvalidation, clearWarmChatReads, revokeWarmChatRead,
 });
 
+export const desktopConnectionGeneration = transport.desktopConnectionGeneration;
 export const getTeamApprovalKeys = transport.getTeamApprovalKeys;
 export const rememberVerifiedTeamConnection = transport.rememberVerifiedTeamConnection;
 export const pairWithoutCode = transport.pairWithoutCode;
