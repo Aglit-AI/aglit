@@ -1365,6 +1365,9 @@ paths:
                         inUse: { type: integer }
                         isolated: { type: boolean }
                   isolated: { type: boolean }
+                  slotContract: { type: string }
+                  slotEnvironment: { type: string }
+                  slotActions: { type: array, items: { type: string } }
                   temporary: { type: boolean }
                   checkOtherRuns: { type: boolean }
                   teamMaxConcurrency: { type: integer }
