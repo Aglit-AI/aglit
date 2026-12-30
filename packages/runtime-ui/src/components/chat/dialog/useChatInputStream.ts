@@ -349,7 +349,10 @@ export const useChatInputStream = (
       const normalizedSessionProvider = normalizeProviderInput(
         currentSession?.sessionContext?.providerSettings?.chatProvider ?? undefined
       );
-      const invocationProvider: Provider = normalizedSessionProvider ?? 'claude';
+      // An omitted provider lets the selected employee resolve its configured
+      // model just like a mini chat. A blank panel has no session override.
+      const invocationProvider: Provider | undefined = normalizedSessionProvider ??
+        normalizeProviderInput(resolvedApiAgent?.providerSettings?.chatProvider) ?? undefined;
 
       sessionEndedRef.current = false;
       // The owning runtime accepts and persists attachment follow-ups before
@@ -418,7 +421,7 @@ export const useChatInputStream = (
           if (isPrivateNativeRuntimeView()) {
             init = await runtimeAPI.initSession({
               employeeId,
-              provider: invocationProvider,
+              ...(invocationProvider ? { provider: invocationProvider } : {}),
               ...(effectiveModel ? { model: effectiveModel } : {}),
               ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
               userInitiated: true,
@@ -442,7 +445,7 @@ export const useChatInputStream = (
               path,
               body: {
                 employeeId,
-                provider: invocationProvider,
+                ...(invocationProvider ? { provider: invocationProvider } : {}),
                 ...(effectiveModel ? { model: effectiveModel } : {}),
                 ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
                 userInitiated: true,

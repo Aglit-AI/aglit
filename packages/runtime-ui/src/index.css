@@ -4090,46 +4090,6 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-desktop-frame.has-mobile-s
   gap: 4px;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .aglit-mini-chat-controls {
-    gap: 0;
-  }
-
-  .aglit-mini-chat-controls:not(:has([data-chat-header-starred='true'])) {
-    margin-left: -8px;
-  }
-
-  .aglit-mini-chat-controls :is(.aglit-mini-chat-actions, [data-chat-header-starred='false']) {
-    max-width: 0;
-    overflow: hidden;
-    opacity: 0;
-    transform: translateX(8px) scale(0.94);
-    pointer-events: none;
-    transition: max-width 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
-      opacity 160ms ease, transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-
-  .aglit-mini-chat-header:is(:hover, :focus-within) .aglit-mini-chat-controls {
-    gap: 4px;
-    margin-left: 0;
-  }
-
-  .aglit-mini-chat-header:is(:hover, :focus-within)
-    .aglit-mini-chat-controls :is(.aglit-mini-chat-actions, [data-chat-header-starred='false']) {
-    max-width: 128px;
-    overflow: visible;
-    opacity: 1;
-    transform: translateX(0) scale(1);
-    pointer-events: auto;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .aglit-mini-chat-controls :is(.aglit-mini-chat-actions, [data-chat-header-starred='false']) {
-    transition: none;
-  }
-}
-
 .aglit-web-mini-chat.aglit-remote-chat-light-theme > header:not(.bg-neutral-950),
 .aglit-web-mini-chat.aglit-remote-chat-light-theme > div,
 .aglit-web-mini-chat.aglit-remote-chat-light-theme .aglit-web-mini-chat-dialog,

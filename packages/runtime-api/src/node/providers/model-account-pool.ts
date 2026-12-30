@@ -1,6 +1,17 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createPoolLoad, selectAccountIndex, accountRetryAt, accountAffinity } from '../../../provider/account-pool.cjs';
 import type { LiteLLMAccountTransport } from './litellm-account-transport';
+
+// Only bounded identifiers and counters cross the diagnostic boundary.
+export type PoolRequestEvent = {
+  request: string; pool: string; chat?: string; account: string; model: string;
+  attempt: number; eligible: number; pinned: boolean; balanced: boolean;
+  event: 'accepted' | 'rejected' | 'transport_error' | 'usage';
+  status?: number; retry?: boolean;
+  input?: number; cached?: number; output?: number; reasoning?: number;
+};
+const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16);
+const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
 export type ModelPoolAccount = Readonly<{
   ownerId: string;
@@ -45,6 +56,7 @@ export function createModelAccountPool(deps: {
   now?(): number;
   policyState?: ModelAccountPoolPolicyState;
   balanceResponses?: boolean;
+  onRequest?(event: PoolRequestEvent): void;
 }) {
   const policy = deps.policyState ?? createModelAccountPoolPolicyState();
   const { failures, sticky, responses } = policy;
@@ -78,6 +90,7 @@ export function createModelAccountPool(deps: {
       const { model: requestedModel, previousResponseId, affinity: requestAffinity } = routingFields(body);
       affinityKey ??= requestAffinity;
       if (typeof requestedModel !== 'string' || !requestedModel || affinityKey !== undefined && (!affinityKey || affinityKey.length > 512)) throw unavailable();
+      const request = deps.onRequest ? randomUUID() : undefined;
       const attempted = new Set<string>();
       const affinity = affinityKey ? createHash('sha256').update(deps.poolId + '\n' + affinityKey).digest('hex') : undefined;
       // Stateful Responses continuations cannot migrate between accounts. Full
@@ -96,28 +109,43 @@ export function createModelAccountPool(deps: {
         // applies to the login across routes, even if its local revision changes.
         const login = (index: number) => accounts[index].accountIdentity ?? accounts[index].id;
         const rank = load?.rank(affinityKey, now());
+        const available = (candidate: number, afterCoolDown: boolean): boolean => {
+          const account = accounts[candidate], failure = failures.get(account.id);
+          return (quotaUntil.get(login(candidate)) ?? 0) <= now() &&
+            account.available && account.models.includes(requestedModel) && (account.expiresAt ?? Infinity) > now() &&
+            !attempted.has(account.id) && (!previousResponseId || account.id === pinned) &&
+            (!failure || failure.revision !== account.revision || failure.retryAt <= now() ||
+              afterCoolDown && failure.retryAt !== Infinity);
+        };
+        const preferred = pinned ?? (affinity && sticky.get(affinity));
         const pick = (afterCoolDown: boolean): number => selectAccountIndex({ count: accounts.length, hash,
-          chatKey: affinityKey,
-          identity: login, load: rank,
-          sticky: accounts.findIndex(value => value.id === (pinned ?? (affinity && sticky.get(affinity)))),
-          available: (candidate: number): boolean => {
-            const account = accounts[candidate], failure = failures.get(account.id);
-            return (quotaUntil.get(login(candidate)) ?? 0) <= now() &&
-              account.available && account.models.includes(requestedModel) && (account.expiresAt ?? Infinity) > now() &&
-              !attempted.has(account.id) && (!previousResponseId || account.id === pinned) &&
-              (!failure || failure.revision !== account.revision || failure.retryAt <= now() ||
-                afterCoolDown && failure.retryAt !== Infinity);
-          } });
+          chatKey: affinityKey, identity: login, load: rank,
+          sticky: accounts.findIndex(value => value.id === preferred),
+          available: candidate => available(candidate, afterCoolDown),
+        });
         let index = pick(false);
-        if (index < 0) index = pick(true);
+        const lastResort = index < 0;
+        if (lastResort) index = pick(true);
         if (index < 0 && !previousResponseId && !attempted.size) throw new NoEligiblePoolAccount();
         if (index < 0) throw unavailable();
-        const account = accounts[index]; attempted.add(account.id);
+        const account = accounts[index];
+        const meta = request && {
+          request, pool: fingerprint(deps.poolId), chat: affinity?.slice(0, 16),
+          account: fingerprint(login(index)), attempt: attempt + 1,
+          model: /^[a-z0-9._-]{1,80}$/i.test(requestedModel) ? requestedModel : 'custom',
+          eligible: accounts.filter((_, i) => available(i, lastResort)).length,
+          pinned: account.id === preferred, balanced: !!rank,
+        };
+        const record = (event: PoolRequestEvent['event'], details: Partial<PoolRequestEvent> = {}) => {
+          if (!meta) return;
+          try { deps.onRequest?.({ ...meta, event, ...details }); } catch { /* Diagnostics must never break dispatch. */ }
+        };
+        attempted.add(account.id);
         const transport = deps.transport(account);
         load?.reserve(affinityKey, login(index), now());
         let result: Awaited<ReturnType<LiteLLMAccountTransport['dispatch']>>;
         try { result = await transport.dispatch(body, signal); }
-        catch (error) { transport.close(); throw error; } // Unknown failures/owner revocation never authorize a retry.
+        catch (error) { record('transport_error'); transport.close(); throw error; } // Unknown failures/owner revocation never authorize a retry.
         try {
           const current = (await read()).find(value => value.id === account.id);
           if (!current || current.revision !== account.revision || !current.models.includes(requestedModel) ||
@@ -131,6 +159,7 @@ export function createModelAccountPool(deps: {
             failures.set(account.id, { revision: account.revision,
               retryAt: status === 401 || status === 403 ? Infinity : accountRetryAt(result.response.headers.get('retry-after'), now(), 60000, status === 429) });
             const another = pick(false) >= 0 || pick(true) >= 0;
+            record('rejected', { status, retry: another });
             const retryAfter = result.response.headers.get('retry-after');
             console.warn(`[ModelAccountPool] The model provider answered ${status}${retryAfter ? ` (retry-after ${retryAfter.slice(0, 32)})` : ''} for ${requestedModel}; ` +
               (another ? 'trying another account' : `no other account of ${accounts.length} can take it, so the provider's answer goes to the chat`));
@@ -144,6 +173,7 @@ export function createModelAccountPool(deps: {
               try { await refused.release(); } finally { transport.close(); }
             } };
           }
+          record(result.response.ok ? 'accepted' : 'rejected', { status });
           if (!current.available) throw unavailable();
           if (result.response.ok) load?.accepted(affinityKey, login(index), now());
           if (result.response.ok && affinity) {
@@ -162,12 +192,23 @@ export function createModelAccountPool(deps: {
           const reader = result.response.body.getReader(), decoder = new TextDecoder();
           let pending = '', tracking = true;
           const streaming = result.response.headers.get('content-type')?.includes('text/event-stream');
+          let rememberedId = false;
           const remember = (value: any) => {
+            const usage = value?.response?.usage ?? value?.usage;
+            if (meta && usage && (value?.object === 'response' || value?.type === 'response.completed' ||
+                value?.type === 'response.incomplete' || value?.type === 'response.failed')) {
+              record('usage', { input: count(usage.input_tokens), output: count(usage.output_tokens),
+                cached: count(usage.input_tokens_details?.cached_tokens),
+                reasoning: count(usage.output_tokens_details?.reasoning_tokens) });
+              tracking = false;
+            }
+            if (rememberedId) return;
             const id = value?.response?.id ?? (value?.object === 'response' ? value.id : undefined);
             if (typeof id !== 'string' || !id || id.length > 4096) return;
             if (responses.size >= 4096 && !responses.has(id)) responses.delete(responses.keys().next().value!);
             responses.set(id, account.id);
-            tracking = false;
+            rememberedId = true;
+            if (!meta) tracking = false;
           };
           const inspect = (text: string, final = false) => {
             if (!tracking) return;
@@ -178,6 +219,8 @@ export function createModelAccountPool(deps: {
               while ((end = pending.indexOf('\n\n')) >= 0) {
                 const event = pending.slice(0, end); pending = pending.slice(end + 2);
                 for (const line of event.split('\n')) if (line.startsWith('data: ') && line !== 'data: [DONE]') {
+                  // Skip high-volume deltas once the continuation is bound.
+                  if (!tracking || (rememberedId && !line.includes('"usage"'))) continue;
                   try { remember(JSON.parse(line.slice(6))); } catch { /* Provider errors remain visible to the harness. */ }
                 }
               }

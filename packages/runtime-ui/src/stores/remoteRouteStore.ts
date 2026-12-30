@@ -657,6 +657,9 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       currentSnapshot,
       nextState,
     });
+    // Synchronous subscribers resolve /chats from location.search.
+    // Publish the new URL before notifying them about the selection.
+    writeRemoteRouteToHistory(nextState, true);
     useRemoteScopeStore.getState().setRouteScope({
       deviceId: nextState.deviceId,
     });
@@ -667,7 +670,6 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
           shouldPreserveRemoteSurfaceChatOpen(current, nextState) && current.remoteSurfaceChatOpen,
       }));
     }
-    writeRemoteRouteToHistory(nextState, true);
     if (!areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
       dispatchRemoteRouteChanged(nextState, 'replace');
     }
@@ -688,6 +690,9 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       currentSnapshot,
       nextState,
     });
+    // Synchronous subscribers resolve /chats from location.search.
+    // Publish the new URL before notifying them about the selection.
+    writeRemoteRouteToHistory(nextState, false);
     useRemoteScopeStore.getState().setRouteScope({
       deviceId: nextState.deviceId,
     });
@@ -698,7 +703,6 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
           shouldPreserveRemoteSurfaceChatOpen(current, nextState) && current.remoteSurfaceChatOpen,
       }));
     }
-    writeRemoteRouteToHistory(nextState, false);
     if (!areRemoteRouteSnapshotsEqual(currentSnapshot, nextState) ||
       (previousPathname !== undefined && previousPathname !== window.location.pathname)) {
       dispatchRemoteRouteChanged(nextState, 'push');

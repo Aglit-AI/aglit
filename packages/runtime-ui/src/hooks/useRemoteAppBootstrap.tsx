@@ -738,6 +738,7 @@ const normalizeRemoteHeaderDevices = (
         ...(platform ? { platform } : {}),
         ...(specs ? { specs } : {}),
         ...(agentEmailBoxes && agentEmailBoxes.length > 0 ? { agentEmailBoxes } : {}),
+        ...((entry as { localOnly?: unknown }).localOnly === true ? { localOnly: true } : {}),
         ...(typeof (entry as { enabled?: unknown }).enabled === 'boolean'
           ? { enabled: (entry as { enabled: boolean }).enabled }
           : {}),
@@ -855,6 +856,7 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
           ...(Array.isArray(device.tags) && device.tags.length > 0 ? { tags: device.tags } : {}),
           ...(device.platform ? { platform: device.platform } : {}),
           ...(device.specs ? { specs: device.specs as RemoteHeaderDeviceOption['specs'] } : {}),
+          ...(device.localOnly === true ? { localOnly: true } : {}),
           ...(typeof device.enabled === 'boolean' ? { enabled: device.enabled } : {}),
           ...(typeof rawIsHealthy === 'boolean' ? { isHealthy: rawIsHealthy } : {}),
           ...(typeof device.accountSignedOutAt === 'string' && device.accountSignedOutAt.trim()
@@ -1017,6 +1019,8 @@ const areRemoteHeaderDeviceListsEquivalent = (
       device.lastDesktopFrameUrl === other.lastDesktopFrameUrl &&
       device.lastDesktopFrameUpdatedAt === other.lastDesktopFrameUpdatedAt &&
       device.enabled === other.enabled &&
+      device.localOnly === other.localOnly &&
+      JSON.stringify(device.attachedDevices) === JSON.stringify(other.attachedDevices) &&
       device.accountSignedOutAt === other.accountSignedOutAt &&
       device.isHealthy === other.isHealthy &&
       areDeviceTelemetryEqual(device, other) &&

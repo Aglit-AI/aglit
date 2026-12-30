@@ -914,7 +914,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         });
       } else if (isRemoteChat) {
         const sessionProvider =
-          normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? 'claude';
+          normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined;
         const sessionModel = resolvedAgent?.providerSettings?.chatModel;
         const initPath = sessionApiConfig?.buildInitSessionPath?.(employeeId, sessionProvider);
         if (!initPath) {
@@ -922,10 +922,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         }
         init = await typedApi.call<{ success?: boolean; sessionId?: string; prewarmed?: boolean }>({
           method: 'POST',
-          path: initPath,
+          path: deviceId
+            ? `${initPath}${initPath.includes('?') ? '&' : '?'}deviceId=${encodeURIComponent(deviceId)}`
+            : initPath,
           body: {
             employeeId,
-            provider: sessionProvider,
+            ...(sessionProvider ? { provider: sessionProvider } : {}),
             ...(sessionModel ? { model: sessionModel } : {}),
             ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
             userInitiated: true,

@@ -3185,6 +3185,28 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             : 'Check the latest response before sending your message again.';
           const content = handoffBlockedReply ?? `${detail}\n\n${nextStep}`;
           try {
+            // Model resolution can fail before the normal timeline append. Keep
+            // the submitted text beside that failure, without replaying the turn.
+            if (accountResolutionFailureProvider && isExplicitUserFollowUp &&
+                !internalDispatch && !isPrewarmInvocation && !isSubInvocation &&
+                !reconnect && !requestBodyTaskRunIdentity && queuedMessageId &&
+                actualSessionId === sessionId && !requestBodyImageAttachment &&
+                !requestAttachments?.length && !findAcceptedUserTurn()) {
+              const input = appendSessionTimelineEntry(sessionPath, {
+                id: userTurnId,
+                role: 'user',
+                content: query,
+                timestamp: new Date().toISOString(),
+                metadata: {
+                  messageId: userTurnId,
+                  clientMessageId: userTurnId,
+                  ...(authenticatedUserAuthor ? { author: authenticatedUserAuthor } : {}),
+                  provider: failureProvider,
+                  mode: 'one-shot',
+                },
+              });
+              emitEventToSession(actualSessionId, { type: 'message_added', message: input });
+            }
             const previousFailure = internalDispatch && (modelAccountUnavailable || deferred || stillQueued)
               ? readRecentSessionTimelineEntries(sessionPath, { roles: ['user', 'assistant'], limit: 1 })[0]
               : undefined;

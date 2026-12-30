@@ -3029,7 +3029,9 @@ export const useWebRtcLiveStreamViewer = ({
                     code: payload?.code ?? null,
                   });
                   setWebRtcUnavailableMessage(
-                    'Desktop stream temporarily unavailable. Reconnecting...'
+                    registeredDeviceId
+                      ? 'Device stream unavailable. Check that the phone is connected or the simulator is running. Retrying…'
+                      : 'Desktop stream temporarily unavailable. Reconnecting...'
                   );
                   stopWebRtcViewer({
                     reason: 'recoverable-host-error',

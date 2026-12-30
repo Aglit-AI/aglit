@@ -1,3 +1,4 @@
+import { logPoolRequest } from './pool-request-log';
 import { teamPoolId } from './team-pool-id';
 import { providerCatalogFolder } from './provider-catalog-folder';
 import { unavailableModelAccount } from './model-account-unavailable';
@@ -198,6 +199,7 @@ async function projectedTeamPool(storage: FileStorageManager, owner: Owner, devi
     async dispatch(request, signal) {
       if (requestProtocol(request) !== 'responses' || !catalog.has(request.model) || deviceId !== getLocalSessionDeviceId()) throw Error('Model Account Pool model unavailable');
       const router = createModelAccountPool({
+        onRequest: logPoolRequest,
         ownerId: owner.ownerId, poolId: id, signal, assertOwner, policyState: poolPolicy(owner, id, 'responses'), balanceResponses: true,
         readAccounts: async () => accounts.map(account => ({ ownerId: owner.ownerId, id: account.key,
           accountIdentity: loginIdentity(account.id, account.key),
@@ -626,6 +628,7 @@ async function resolveTeamPoolConnection(deps: TeamPoolConnectionDependencies, n
       const cancellation = new AbortController();
       const combined = AbortSignal.any([signal, cancellation.signal]);
       const router = createModelAccountPool({
+        onRequest: logPoolRequest,
         ownerId: owner.ownerId, poolId: id, signal: combined, assertOwner, policyState: poolPolicy(owner, id, protocol), balanceResponses: protocol === 'responses',
         readAccounts: async () => (await readPool(true)).accounts.flatMap(ref => {
           const account = accounts.get(refKey(ref));

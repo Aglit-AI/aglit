@@ -3838,41 +3838,21 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   // An explicit send takes the user to the new message even after they scrolled up.
   const previousUserMessageSentCounterRef = useRef(userMessageSentCounter);
-  useEffect(() => {
-    const previousCounter = previousUserMessageSentCounterRef.current;
+  useLayoutEffect(() => {
+    const previous = previousUserMessageSentCounterRef.current;
     previousUserMessageSentCounterRef.current = userMessageSentCounter;
-    // A retained counter on pane remount is history, not a new send.
-    if (previousCounter === userMessageSentCounter) {
-      return;
-    }
-    if (userMessageSentCounter === undefined || userMessageSentCounter === 0) {
-      return;
-    }
+    if (!userMessageSentCounter || previous === userMessageSentCounter || !scrollContainerRef.current) return;
 
-    if (!scrollContainerRef.current) {
-      return;
-    }
-
+    // A deliberate send supersedes a pending history restore. Follow the end
+    // before paint, then let the normal resize observer follow the reply.
     olderHistoryRestoreRef.current = null;
-    // Let the optimistic message render before measuring the new bottom.
+    initialViewportReadyRef.current = true;
+    didInitialScrollRef.current = true;
     isAtBottomRef.current = true;
     setIsAtBottom(true);
-    let secondFrame: number | null = null;
-    const raf = requestAnimationFrame(() => {
-      secondFrame = requestAnimationFrame(() => {
-        if (isAtBottomRef.current) scrollToTimelineEnd('smooth');
-      });
-    });
-
-    const fallback = setTimeout(() => {
-      if (isAtBottomRef.current) scrollToTimelineEnd('smooth');
-    }, 120);
-    return () => {
-      cancelAnimationFrame(raf);
-      if (secondFrame !== null) cancelAnimationFrame(secondFrame);
-      clearTimeout(fallback);
-    };
-  }, [userMessageSentCounter, scrollToTimelineEnd]);
+    scrollToTimelineEnd('auto');
+    updateJumpToLatestVisibility(scrollContainerRef.current);
+  }, [userMessageSentCounter, scrollToTimelineEnd, updateJumpToLatestVisibility]);
 
   const renderTimelineItem = (
     item: TextChatTimelineItem,

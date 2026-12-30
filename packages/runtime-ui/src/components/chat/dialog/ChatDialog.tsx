@@ -6526,6 +6526,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           return;
         }
         nativeReplyInFlightRef.current = id;
+        setUserMessageSentCounter(prev => prev + 1);
         const replyText = request.questions.map(entry => request.questions.length > 1
           ? `${entry.header}: ${answers[entry.id].answers[0]}` : answers[entry.id].answers[0]).join('\n\n');
         const optimisticReplyId = addLocalOptimisticTextMessage(replySessionId, replyText,
@@ -6556,7 +6557,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         return;
       }
-      const pendingApproval = effectivePendingApproval ?? effectivePendingApproval ?? null;
+      const pendingApproval = effectivePendingApproval ?? null;
       const canSubmitPendingApprovalMessage = Boolean(
         pendingApproval && trimmedMessage && !isPublicLayout
       );
@@ -6575,6 +6576,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         !canQueueFollowUp &&
         !canSubmitAttachments
       ) {
+        showError('The chat is still connecting. Your draft is saved here.');
         return;
       }
 
@@ -6832,7 +6834,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       addLocalOptimisticTextMessage,
       appendQueuedMessageLocally,
       effectivePendingApproval,
-      effectivePendingApproval,
       handleRejectTool,
       acknowledgeApprovalResolution,
       handleQueuePendingMessage,
@@ -6916,7 +6917,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isVisiblePendingApprovalPending: effectivePendingApproval?.status === 'pending',
     canSend,
     hasPendingApprovalForMessage: Boolean(
-      (effectivePendingApproval ?? effectivePendingApproval) && message.trim().length > 0
+      !isPublicLayout && effectivePendingApproval && message.trim().length > 0
     ),
   });
 

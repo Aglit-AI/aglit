@@ -36,7 +36,7 @@ type ChatDialogApiConfig = {
    */
   buildInitSessionPath?: (
     employeeId: string | null | undefined,
-    provider: Provider
+    provider?: Provider
   ) => string | null | undefined;
   /**
    * Build the REST path for stopping a running chat session.
