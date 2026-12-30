@@ -2620,6 +2620,48 @@ html[data-aglit-mobile-layout='true'] .aglit-new-chat-stream-stage
   }
 }
 
+/* In split view the chat header and display tabs share the same row. */
+.aglit-new-chat-desktop-frame > .aglit-display-tabs {
+  margin-right: var(--aglit-new-chat-panel-width);
+  height: 3.5rem;
+  background: var(--aglit-new-chat-stage);
+}
+
+.aglit-new-chat-desktop-frame > .aglit-display-tabs nav {
+  height: 100%;
+  border-radius: 0;
+}
+
+html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame > .aglit-display-tabs ~ .aglit-new-chat-stream-stage.is-chat-open {
+  top: 3.5rem;
+}
+
+.aglit-display-tabs nav {
+  background: var(--aglit-new-chat-stage);
+  border-radius: 12px 12px 0 0;
+}
+
+.aglit-display-tabs nav button[aria-pressed] {
+  color: var(--aglit-muted-ink);
+  background: var(--aglit-new-chat-canvas);
+}
+
+.aglit-display-tabs nav button[aria-pressed]:hover {
+  color: var(--aglit-new-chat-ink);
+  background: var(--aglit-new-chat-surface);
+}
+
+.aglit-display-tabs nav button[aria-pressed='true'] {
+  background: #d1fae5;
+  color: #065f46;
+  box-shadow: inset 0 0 0 1px #10b98166;
+}
+
+.dark .aglit-display-tabs nav button[aria-pressed='true'] {
+  background: #15483e;
+  color: #a7f3d0;
+}
+
 .aglit-new-chat-stream-stage.is-chat-open,
 html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage.is-chat-open {
   /* Outrank the desktop stage's inset: 0 rule so the stream fits the width left

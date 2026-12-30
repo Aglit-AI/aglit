@@ -35,7 +35,7 @@ export function WorkspaceTabs({ desktops, projects, active, children }: {
     setSetup(false);
     trigger.current?.focus();
   };
-  return <div className="relative shrink-0">
+  return <div className="aglit-display-tabs relative shrink-0">
     <nav aria-label="Workspace displays" className="flex items-center gap-1 overflow-x-auto overscroll-x-contain px-2 py-1.5">
       {[desktops, projects].map((items, group) => {
         const Icon = group ? Globe : Monitor;
@@ -47,7 +47,7 @@ export function WorkspaceTabs({ desktops, projects, active, children }: {
             title={slot <= 9 ? `${label} · Alt/Option + ${slot}` : label}
             aria-keyshortcuts={slot <= 9 ? `Alt+${slot}` : undefined}
             onClick={() => { setSetup(false); if (active !== id) open(); }}
-            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-[13px] font-medium text-[var(--aglit-muted-ink)] hover:bg-[var(--aglit-new-chat-stage)] aria-pressed:bg-[var(--aglit-new-chat-surface)] aria-pressed:text-[var(--aglit-new-chat-ink)] aria-pressed:shadow-sm aria-pressed:ring-1 aria-pressed:ring-[var(--aglit-new-chat-hairline-strong)]">
+            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-[13px] font-medium transition-colors">
             <Icon size={15} aria-hidden="true" /><span className="max-w-44 truncate">{label}</span>
           </button>
           );
