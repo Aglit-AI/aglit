@@ -70,6 +70,7 @@ export const useChatInputStream = (
     showError,
     isConnectionDegraded,
     sessionApiConfig,
+    onTurnStarted,
     clearLiveStream,
     clearStopLatch,
     initializeSessionFromConversation,
@@ -789,10 +790,12 @@ export const useChatInputStream = (
         }
 
         try {
+          const firstEvent = !receivedStreamEvent;
           receivedStreamEvent = true;
           if (['error', 'provider_error', 'providerError', 'provider_quota_exceeded'].includes(event?.type)) {
             receivedProviderError = true;
           }
+          if (firstEvent && !receivedProviderError && !suppressUserMessageLog) onTurnStarted?.(resolvedSessionId);
           const signature = serializeEvent(event);
           if (signature) {
             const buffer =
@@ -950,6 +953,7 @@ export const useChatInputStream = (
           try {
             await invokeProvider();
             if (!receivedProviderError) {
+              if (!receivedStreamEvent && !suppressUserMessageLog && !controller.signal.aborted) onTurnStarted?.(resolvedSessionId);
               await hydrateSession(resolvedSessionId, { force: true });
             }
             if (resolvedSessionId) {
@@ -1032,6 +1036,7 @@ export const useChatInputStream = (
                 console.warn('[ChatDialogController] Could not reconcile send delivery', receiptError);
               }
               if (delivered) {
+                onTurnStarted?.(resolvedSessionId);
                 handleError(error);
                 break;
               }
@@ -1204,6 +1209,7 @@ export const useChatInputStream = (
       effectiveStreamPreferences.desktop,
       effectiveStreamPreferences.terminal,
       sessionApiConfig,
+      onTurnStarted,
       clearLiveStream,
       clearStopLatch,
       initializeSessionFromConversation,

@@ -5750,6 +5750,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         additionalStreamPreview={compactDesktopPreview ?? undefined}
                         onRequestStreamSelect={openChatDesktopFullscreen}
                         onAvatarMonitorTargetChange={setAvatarMonitorTarget}
+                        waitForFirstTurn={isRemoteScopedRoute || isRemoteScopedPage}
                         onSessionIdChange={id => {
                           if (id) openChatViewForSession(id, { employeeId: chatTarget, fullScreen: true });
                         }}
