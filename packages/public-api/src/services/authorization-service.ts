@@ -2227,6 +2227,13 @@ export class AuthorizationService {
     return this.verifySignedSession(sessionId)?.sessionId ?? sessionId;
   }
 
+  /** Keep the session signing authority private. World only receives its purpose-bound key. */
+  worldGrantKey(): Buffer | null {
+    if (!this.sessionSigningKey || this.sessionSigningKey.length < 32) return null;
+    return createHmac('sha256', this.sessionSigningKey)
+      .update('game:v2:grant-seal').digest();
+  }
+
   private signSession(session: AuthSession): string {
     if (!this.sessionSigningKey) {
       throw new Error('Session signing key is not configured');

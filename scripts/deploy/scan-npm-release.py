@@ -74,6 +74,10 @@ MEMBER_COHORTS += tuple(members | {'package/NOTICE'} for members in MEMBER_COHOR
 MEMBER_COHORTS += tuple(members | {'package/src/task-placement.cjs', 'package/src/queue-import.cjs',
                                   'package/src/chat-receipts.cjs'} for members in MEMBER_COHORTS
                         if 'package/src/wait-reconnect.cjs' in members and 'package/NOTICE' in members)
+# The management entry point requires these three modules together. Keep older releases verifiable.
+MEMBER_COHORTS += tuple(members | {'package/src/swarm-report.cjs', 'package/src/chat-check.cjs',
+                                  'package/src/task-workflow.cjs'} for members in MEMBER_COHORTS
+                        if 'package/src/chat-receipts.cjs' in members)
 
 
 def identity(value):

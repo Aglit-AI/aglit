@@ -169,4 +169,3 @@ if __name__=='__main__':
     except Exception as error:
         print('No recovery authorization from inspection:',str(error) if isinstance(error,RuntimeError) else type(error).__name__,file=sys.stderr)
         sys.exit(1)
-
