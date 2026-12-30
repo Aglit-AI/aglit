@@ -34,7 +34,6 @@ import {
 
 import type { AgentScenario, ChatUIMode, LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
-  Provider,
   REMOTE_ACCESS_ERRORS,
   SessionConversation,
   normalizeChatModeParam,
@@ -57,7 +56,7 @@ import {
   normalizePrimaryAssistantEmployeeId,
 } from '../utils/employee-identity';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
-import type { ChatDialogProps } from '../components/chat/dialog/types';
+import { remoteChatSessionApi, type ChatDialogProps } from '../components/chat/dialog/types';
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
 import { canGoBackInApp } from '../utils/appHistoryDepth';
 import {
@@ -2405,15 +2404,6 @@ function ResolvedRemoteChatPage({
   useEffect(() => {
     deviceLabelRef.current = twoFactorDeviceLabel;
   }, [twoFactorDeviceLabel]);
-
-  const sessionApiConfig = useMemo(() => {
-    return {
-      buildInitSessionPath: (targetEmployeeId: string | null | undefined, _provider: Provider) =>
-        targetEmployeeId ? '/chats/init' : null,
-      buildStopChatPath: (sessionIdParam: string) =>
-        `/chats/${encodeURIComponent(sessionIdParam)}/stop`,
-    };
-  }, [employeeId]);
 
   const handleMobileBack = useCallback(() => {
     if (closeTopDialog()) return;
@@ -6797,7 +6787,7 @@ function ResolvedRemoteChatPage({
             onRequestStreamSelect={onRequestStreamSelect}
             onBack={embeddedPanel ? onEmbeddedClose : isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
-            sessionApiConfig={sessionApiConfig}
+            sessionApiConfig={remoteChatSessionApi}
             onSessionIdChange={handleSessionIdChange}
             onChatDeleted={handleChatDeleted}
             onModeChange={handleModeChange}

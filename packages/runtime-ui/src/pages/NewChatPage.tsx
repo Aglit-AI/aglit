@@ -114,7 +114,7 @@ import {
   openRegisteredDeviceStream,
   returnFromRegisteredDeviceStream,
 } from '../components/chat/live-stream/registeredDeviceStreamNavigation';
-import type { ChatDialogProps } from '../components/chat/dialog/types';
+import { remoteChatSessionApi, type ChatDialogProps } from '../components/chat/dialog/types';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { MovableNewChatGroup } from '../components/chat/new-chat/MovableNewChatGroup';
@@ -5740,6 +5740,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         key={JSON.stringify([submissionAccount, effectiveRemoteDeviceId, chatTarget])}
                         isOpen onClose={() => {}} employeeId={chatTarget} deviceId={effectiveRemoteDeviceId}
                         sessionId={null} mode="text" allowSessionActions hideHeader
+                        sessionApiConfig={isRemoteScopedRoute || isRemoteScopedPage ? remoteChatSessionApi : undefined}
                         useOverlayChrome={false} useCardChrome={false} layout="public"
                         allowAgentNavigation={false} headerVariant="publicChat"
                         suppressHeaderBorder suppressPublicStreamPane allowAppCapture

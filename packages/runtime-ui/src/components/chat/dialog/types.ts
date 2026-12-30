@@ -44,6 +44,11 @@ type ChatDialogApiConfig = {
   buildStopChatPath?: (sessionId: string, employeeId: string) => string | null | undefined;
 };
 
+export const remoteChatSessionApi: ChatDialogApiConfig = {
+  buildInitSessionPath: employeeId => employeeId ? '/chats/init' : null,
+  buildStopChatPath: sessionId => `/chats/${encodeURIComponent(sessionId)}/stop`,
+};
+
 export type ChatDialogProps = {
   isOpen: boolean;
   onClose: () => void;
