@@ -5,13 +5,7 @@ import { ChatWorkspaceControls } from './ChatWorkspaceControls';
  * (ChatWorkspaceControls decides which buttons show).
  * Windowed chats are a desktop surface, so the group is hidden on the mobile layout.
  */
-export function StreamChatWorkspaceActions({
-  onAskOncall,
-  askingOncall = false,
-}: {
-  onAskOncall?: () => void;
-  askingOncall?: boolean;
-}) {
+export function StreamChatWorkspaceActions() {
   return (
     <div
       role="group"
@@ -19,8 +13,7 @@ export function StreamChatWorkspaceActions({
       data-testid="stream-chat-workspace-actions"
       className="pointer-events-auto ml-auto flex shrink-0 items-center empty:hidden"
     >
-      <ChatWorkspaceControls tone="dark"
-        onAskOncall={onAskOncall} askingOncall={askingOncall} />
+      <ChatWorkspaceControls tone="dark" />
     </div>
   );
 }

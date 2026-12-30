@@ -119,7 +119,7 @@ import type { ProviderModelSettings, RuntimeApi } from '@aglit-ai/types';
 import { MovableNewChatGroup } from '../components/chat/new-chat/MovableNewChatGroup';
 import { NewChatProjectCard } from '../components/chat/new-chat/NewChatProjectCard';
 import type { StartReviewChat } from '../components/chat/new-chat/ReviewChatProgress';
-import { ASK_ONCALL_TITLE, prepareDeviceOncall, seedAskOncallPhrases } from '../components/chat/new-chat/AskOncallButton';
+import { ASK_ONCALL_TITLE } from '../components/chat/new-chat/AskOncallButton';
 import { seedChatComposerDraft } from '../components/chat/dialog/useChatDialogViewState';
 import { useNewChatProjectDirectory } from '../components/chat/new-chat/useNewChatProjectDirectory';
 import { ProjectSurfacePane, embeddableSurface, useStreamPaneView } from '../components/chat/dialog/ProjectSurfacePane';
@@ -2156,7 +2156,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const ownsProjectDevice = ownsProjectComputer(projectDeviceId);
   projectTargetKeyRef.current = projectTargetKey;
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
-  const [askOncallBusy, setAskOncallBusy] = React.useState(false);
   const createdSessionDirectoriesRef = React.useRef<Record<string, string | null>>({});
   const draftProjectDirectoryRef = React.useRef<string | null>(null);
   const draftAttachmentScopeKey = JSON.stringify([pendingDraftAttachmentKey, selectedEmployee.id]);
@@ -4285,39 +4284,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     keepProjectsBesideChat(sessionId);
     openChatViewForSession(sessionId, { mode: 'text', employeeId, deviceId, fullScreen: true });
   };
-  const openAskOncall = async () => {
-    if (askOncallBusy) return;
-    setChatsDrawerOpen(false);
-    setAskOncallBusy(true);
-    // The authorized session request and renderer import can run in parallel.
-    void loadRemoteChatPage().catch(() => {});
-    try {
-      if (isProjectsSurface && selectedProjectDirectory) {
-        const target = await openProjectOncallChat(selectedProjectDirectory);
-        seedAskOncallPhrases(target.sessionId);
-        keepProjectsBesideChat(target.sessionId);
-        openChatViewForSession(target.sessionId, { mode: 'text', employeeId: target.employeeId, deviceId: target.deviceId, fullScreen: true });
-        return;
-      }
-      const owner = installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId;
-      const deviceId = effectiveRemoteDeviceId ?? undefined;
-      if (!owner) throw new Error('Select a computer to open Ask Oncall.');
-      const epoch = useRemoteScopeStore.getState().cacheEpoch;
-      const result = await runtimeAPI.initSession({
-        employeeId: owner, deviceId, deviceOncall: true, userInitiated: true, autoApproveTools: false, focus: false,
-      });
-      if (useRemoteScopeStore.getState().cacheEpoch !== epoch) return;
-      if (!result.success || !result.sessionId || result.employeeId !== owner) {
-        throw new Error(result.error || 'Could not open Ask Oncall on this computer.');
-      }
-      prepareDeviceOncall(result.sessionId, owner, deviceId, result.created, showError);
-      openChatViewForSession(result.sessionId, { mode: 'text', employeeId: owner, deviceId, fullScreen: true });
-    } catch (error) {
-      showError(error instanceof Error ? error.message : 'Could not open an Oncall chat.');
-    } finally {
-      setAskOncallBusy(false);
-    }
-  };
   const handleSubmit = React.useCallback(
     async (draftOverride?: string) => {
       const effectiveDraft = typeof draftOverride === 'string' ? draftOverride : draft;
@@ -5130,8 +5096,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const showNewChatComposer =
     !isRemoteLaunchedDesktopView &&
     !fullscreenLiveStreamId &&
-    // An expanded chat replaces the composer; beside a visible stream the floating
-    // Ask Oncall / Chat / Collapse Chats buttons sit next to the stream's expand button.
+    // An expanded chat replaces the composer.
     !rightChatPanelOpen;
   // Shown over any visible stream on the desktop layout, with or without a chat expanded.
   // Not in full screen: there the dock holds the desktop actions.
@@ -5357,8 +5322,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             chatsOpen={chatsDrawerOpen}
             chatsPanel={
               <RecentConversationsPanel
-                onAskOncall={openAskOncall}
-                askingOncall={askOncallBusy}
                 hideHeader={true}
                 employeeStreams={headerSelectorDevices}
                 selectedEmployeeDeviceId={runtimeDeviceId}
@@ -5437,8 +5400,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 onStartProjectChat={startProjectChat}
                 onPrefillProjectChat={openPrefilledProjectChat}
                 reviewActionScope={projectTargetKey}
-                onAskOncall={() => { void openAskOncall(); }}
-                askingOncall={askOncallBusy}
                 onClose={handleOpenNewChatPage}
               />
             </React.Suspense>
@@ -5498,8 +5459,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                     onStartProjectChat={startProjectChat}
                     onPrefillProjectChat={openPrefilledProjectChat}
                     reviewActionScope={projectTargetKey}
-                    onAskOncall={() => { void openAskOncall(); }}
-                    askingOncall={askOncallBusy}
                     onClose={() => { if (routeSessionId) showCompanionDesktop(routeSessionId, true); }}
                   />
                 </React.Suspense>
@@ -5658,10 +5617,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                       projectSurfaceShown ? '[&_[data-testid=webrtc-live-stream-status-banner]]:hidden [&_[data-testid=webrtc-live-stream-expand-button]]:hidden'
                         : projectSurface && !projectSurfaceCovered ? 'pl-48' : ''}`}
                   >
-                  <StreamChatWorkspaceActions
-                    onAskOncall={openAskOncall}
-                    askingOncall={askOncallBusy}
-                  />
+                  <StreamChatWorkspaceActions />
                   </div>
                 ) : null}
                 {participantPrimaryStream ? (

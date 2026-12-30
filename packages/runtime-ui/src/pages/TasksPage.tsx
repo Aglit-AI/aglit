@@ -32,7 +32,6 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
-import { runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { useEmployeeConnectionWarnings } from '../hooks/useEmployeeConnectionWarnings';
@@ -50,7 +49,6 @@ import { TaskFilterPanel } from '../components/tasks/TaskFilterPanel';
 import { TaskReassignForm, type TaskReassignScope } from '../components/tasks/TaskReassignForm';
 import { finishTasksPageTiming } from '../utils/operationsTiming';
 import { FleetHealthButton } from '../components/tasks/FleetHealthDialog';
-import { prepareDeviceOncall } from '../components/chat/new-chat/AskOncallButton';
 import { useNewChatAction } from '../components/chat/new-chat/WindowedChatButton';
 import { ChatWorkspaceControls } from '../components/chat/new-chat/ChatWorkspaceControls';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
@@ -108,7 +106,6 @@ import {
   useAttachmentStorageKey,
 } from '../stores/attachmentStore';
 import { usePageStore } from '../stores/pageStore';
-import { useChatCompanionPageStore } from '../stores/chatCompanionPageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -2381,7 +2378,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     setTaskFilter(filterScopeKey, { range });
   const { startMs: taskRangeStartMs, endMs: taskRangeEndMs } = taskRangeBoundsMs(taskRange);
   const [chatsOpen, setChatsOpen] = React.useState(false);
-  const [askOncallBusy, setAskOncallBusy] = React.useState(false);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const currentWeekStart = calendarWeekStart(new Date(calendarClock));
   const [notificationRecipientOptions, setNotificationRecipientOptions] = React.useState<
@@ -2993,46 +2989,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     [pushRemoteRoute, setCurrentView, taskEmployeeId, taskDeviceId]
   );
   const handleNewChat = useNewChatAction(taskEmployeeId, taskDeviceId, handleOpenNewChatPage);
-  // Reopen the selected computer’s permanent Oncall chat alongside Tasks.
-  const handleAskOncall = React.useCallback(async () => {
-    if (askOncallBusy || !taskEmployeeId) return;
-    setChatsOpen(false);
-    setAskOncallBusy(true);
-    // Prepare the fullscreen chat while the selected computer creates the session.
-    void import('./RemoteChatPage').catch(() => {});
-    try {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const result = await Promise.race([
-        runtimeAPI.initSession({
-          employeeId: taskEmployeeId,
-          deviceId: taskDeviceId ?? undefined,
-          deviceOncall: true,
-          userInitiated: true,
-          autoApproveTools: false,
-          focus: false,
-        }),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('The computer didn’t create the Oncall chat within 45 seconds. Try again.')), 45_000);
-        }),
-      ]).finally(() => clearTimeout(timer));
-      const sessionId = result.sessionId?.trim();
-      if (!result.success || !sessionId) throw new Error(result.error || 'Could not open an Oncall chat.');
-      prepareDeviceOncall(sessionId, taskEmployeeId, taskDeviceId, result.created, showError);
-      useChatCompanionPageStore.getState().setPage(sessionId, 'tasks');
-      navigateToRemoteScopedChatSession(sessionId, {
-        fullScreen: true,
-        mode: 'text',
-        employeeId: taskEmployeeId,
-        deviceId: taskDeviceId,
-      });
-      setCurrentView('new-chat');
-    } catch (error) {
-      showError(error instanceof Error ? error.message : 'Could not open an Oncall chat.');
-    } finally {
-      setAskOncallBusy(false);
-    }
-  }, [askOncallBusy, setCurrentView, showError, taskDeviceId, taskEmployeeId]);
-
   const handleTasksChanged = React.useCallback(async () => {
     await Promise.all([
       tasksQuery.refetch(),
@@ -3608,8 +3564,6 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
           chatsOpen={chatsOpen}
           chatsPanel={
             <RecentConversationsPanel
-              onAskOncall={handleAskOncall}
-              askingOncall={askOncallBusy}
               hideHeader={true}
               employeeStreams={headerSelectorDevices}
               selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
@@ -3793,8 +3747,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                 <span>New task</span>
               </button>
               <div className="ml-auto max-[365px]:[&_.aglit-stream-chat-workspace-label]:hidden">
-                <ChatWorkspaceControls
-                  onAskOncall={() => { void handleAskOncall(); }} askingOncall={askOncallBusy} />
+                <ChatWorkspaceControls />
               </div>
             </div>
           </div>

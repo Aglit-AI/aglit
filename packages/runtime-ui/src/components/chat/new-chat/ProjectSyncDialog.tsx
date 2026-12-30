@@ -43,8 +43,6 @@ type Props = {
   /** Opens the project chat with the message in the composer, unsent. */
   onPrefillProjectChat?(path: string, message: string): Promise<void>;
   reviewActionScope: string;
-  onAskOncall?(): void;
-  askingOncall?: boolean;
   // Beside a chat the tab is not part of the chat URL; start on this ?view= value instead.
   besideChatView?: string;
   onClose(): void;
@@ -63,7 +61,7 @@ function readProjectView(requested?: string | null): typeof projectViews[number]
   return 'Review';
 }
 
-export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projectId, projects = [], ownsSource = true, ownsDevice = true, preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onPrefillProjectChat, reviewActionScope, onAskOncall, askingOncall = false, besideChatView, onClose }: Props) {
+export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectLabel, projectId, projects = [], ownsSource = true, ownsDevice = true, preferenceError, supported = true, standalone = false, employeeSelector, onSelect, onCommitLocalChanges, onStartProjectChat, onPrefillProjectChat, reviewActionScope, besideChatView, onClose }: Props) {
   const [projectView, setProjectView] = useState(() => readProjectView(besideChatView));
   const urlScoped = standalone && besideChatView === undefined;
   const [projectPicker, setProjectPicker] = useState<'select' | 'add' | null>(null);
@@ -145,10 +143,9 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
       <div className="flex shrink-0 items-center gap-2 px-4 py-3 sm:px-6" role="group" aria-label="Project context">
         <div className="min-w-0"><ProjectPickerButton path={path} label={projectLabel} disabled={!employeeId} open={projectPicker === 'select'} onClick={() => setProjectPicker('select')} /></div>
         <button type="button" className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]" onClick={() => setProjectPicker('add')}><Plus size={15} aria-hidden="true" />Add project</button>
-        {onAskOncall && path ? (
+        {path ? (
           <div className="ml-auto">
-            <ChatWorkspaceControls
-              onAskOncall={onAskOncall} askingOncall={askingOncall} />
+            <ChatWorkspaceControls />
           </div>
         ) : null}
       </div>
