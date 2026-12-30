@@ -36,7 +36,7 @@ import { ComposerDeviceSelector } from '@/components/chat/live-stream/ComposerDe
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
 import { expandMiniChat } from '../components/chat/multi-chat/miniChatNavigation';
 import { useOpenWindowedChat, useNewChatAction } from '../components/chat/new-chat/WindowedChatButton';
-import { WorkspaceTabs } from '@/components/chat/new-chat/WorkspaceTabs';
+import { WorkspaceTabs, type Display } from '@/components/chat/new-chat/WorkspaceTabs';
 import { getDeviceEmployeeEmployeeId, toEmployeeNameFromDevice } from '@/components/aglit/RemoteEmployeeSelector.model';
 import { isVisibleRegisteredProject } from '@/components/chat/new-chat/projectDirectory';
 import { useDesktopSourceDevice } from '@/components/chat/live-stream/useDesktopSourceDevice';
@@ -781,6 +781,7 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
       {interactivePrimaryStream ? (
         <div className="aglit-new-chat-stream-primary">
           <LiveStreamWindow
+            key={interactivePrimaryStream.registeredDeviceId ?? 'host'}
             event={interactivePrimaryStream}
             attachmentSessionId={attachmentSessionId ?? undefined}
             attachmentStorageKey={attachmentStorageKey}
@@ -789,8 +790,8 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
             variant="full"
             showControls={!connectionPending && !avatarMonitorActive && !mobileNewChatDesktopPreview}
             showFooter={!avatarMonitorActive}
-            showDeviceSelector={!avatarMonitorActive}
-            lockStreamTarget={avatarMonitorActive}
+            showDeviceSelector={!avatarMonitorActive && !interactivePrimaryStream.registeredDeviceId}
+            lockStreamTarget={avatarMonitorActive || Boolean(interactivePrimaryStream.registeredDeviceId)}
             borderless={!isTerminalLikeLiveStream(interactivePrimaryStream)}
             interactionBlocked={connectionPending}
             suppressInteractionBlockedNotice={false}
@@ -4758,7 +4759,13 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     devices: headerSelectorDevices,
     fallbackIsDemoComputer: isDemoComputer === true,
   });
-  const participantPrimaryStream = React.useMemo(() => {
+  const activeDesktop = nativePeer?.deviceId ?? workspace.computers.find(computer => computer.local)?.deviceId ?? primaryStreamDeviceId;
+  const [mobileDisplay, setMobileDisplay] = React.useState<{
+    host: string; id: string; name: string; account: typeof submissionAccount;
+  } | null>(null);
+  const mobileId = mobileDisplay && mobileDisplay.account === submissionAccount && mobileDisplay.host === activeDesktop
+    ? mobileDisplay.id : undefined;
+  const hostStream = React.useMemo(() => {
     if (desktopStageTarget) return desktopStageTarget.stream;
     if (!selectedDesktopParticipant || !isDesktopLiveStream(participantBaseStream))
       return participantBaseStream;
@@ -4772,6 +4779,10 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       desktopPlatform: selectedDesktopParticipant.platform,
     } as LiveStream;
   }, [desktopStageTarget, selectedDesktopParticipant, selectedEmployeeDesktop, participantBaseStream]);
+  const participantPrimaryStream = React.useMemo(() =>
+    mobileId && hostStream && isDesktopLiveStream(hostStream)
+      ? { ...hostStream, registeredDeviceId: mobileId, windowName: mobileDisplay?.name ?? hostStream.windowName, frames: [], displayBounds: undefined }
+      : hostStream, [hostStream, mobileId, mobileDisplay]);
   // A device-only lease carries no chat identity. Use the chat-scoped
   // WebRTC endpoint for the open conversation's own desktop, so the host
   // can authorize both peers in that conversation before relaying Voice.
@@ -5257,22 +5268,49 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       onOpenChange={setProjectPickerOpen}
     />
   );
-  const desktopTabs = workspace.computers.length
-    ? workspace.computers.map(computer => ({
-        id: `device:${computer.deviceId}`, label: computer.name,
-        open: () => {
-          if (workspace.select(computer.deviceId)) {
-            setDisplay({ scope: displayScope, id: 'desktop' });
-            setStreamPaneView('device');
-            setVmDisplayVisible?.(true);
-          }
-        },
-      }))
-    : headerSelectorDevices.map(device => ({
-        id: `device:${device.deviceId}`, label: toEmployeeNameFromDevice(device) || 'Desktop',
-        open: () => showDesktop(device),
-      }));
-  const activeDesktop = nativePeer?.deviceId ?? workspace.computers.find(computer => computer.local)?.deviceId ?? primaryStreamDeviceId;
+  const desktopTabs: Display[] = [];
+  const addHost = (host: string, name: string, open: () => void,
+    attached: readonly { deviceId: string; displayName: string; platform?: string }[] = []) => {
+    const select = (device?: { deviceId: string; displayName: string }) => {
+      setMobileDisplay(device
+        ? { host, id: device.deviceId, name: device.displayName, account: submissionAccount }
+        : null);
+      open();
+    };
+    desktopTabs.push({ id: `device:${host}`, label: name, open: () => select() });
+    // A simulator ID is local to its host. Never route it as a computer or a chat recipient.
+    const devices = new Map(attached.map(device => [device.deviceId, device]));
+    if (host === runtimeDeviceId || (useLocalDesktopTransport && host === activeDesktop)) {
+      for (const device of chatDesktopParticipants.devices) {
+        if (device.kind === 'phone' || device.kind === 'tablet') devices.set(device.deviceId, device);
+      }
+    }
+    for (const device of devices.values()) {
+      if (device.platform !== 'ios' && device.platform !== 'android') continue;
+      desktopTabs.push({
+        id: `mobile:${host}:${device.deviceId}`, label: device.displayName, host: name, mobile: true,
+        open: () => select(device),
+      });
+    }
+  };
+  if (workspace.computers.length) {
+    for (const computer of workspace.computers) {
+      addHost(computer.deviceId, computer.name, () => {
+        if (workspace.select(computer.deviceId)) {
+          setDisplay({ scope: displayScope, id: 'desktop' });
+          setStreamPaneView('device');
+          setVmDisplayVisible?.(true);
+        }
+      }, computer.devices);
+    }
+  } else {
+    for (const device of headerSelectorDevices) {
+      if (device.enabled === false || device.localOnly || (isRemoteScopedRoute && !nativeAgent && !remoteHeaderDevices.length)) continue;
+      addHost(device.deviceId, toEmployeeNameFromDevice(device) || 'Desktop', () => showDesktop(device), device.attachedDevices);
+    }
+  }
+  desktopTabs.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }) ||
+    a.id.localeCompare(b.id));
   function showDesktop(device: RemoteHeaderDeviceOption) {
     setDisplay({ scope: displayScope, id: 'desktop' });
     setStreamPaneView('device');
@@ -5308,7 +5346,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     if (previous.scope !== displayScope || previous.route === headerSelectorSelectedDeviceId ||
         !activeChatSessionId || !isRemoteScopedRoute || nativeAgent || projectSurfaceShown ||
         fullscreenLiveStreamId || !previous.device || previous.device === headerSelectorSelectedDeviceId) return;
-    const selected = headerSelectorDevices.find(device => device.deviceId === previous.device && device.enabled !== false);
+    const selected = headerSelectorDevices.find(device => device.deviceId === previous.device && device.enabled !== false && !device.localOnly);
     if (selected && (selected.employeeId || getDeviceEmployeeEmployeeId(selected))) showDesktop(selected);
   });
   const projects = webviews.map(project => ({
@@ -5327,7 +5365,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const displayTabs = showTabs && <WorkspaceTabs
     desktops={desktopTabs}
     projects={projects}
-    active={projectSurfaceShown ? preview?.id ?? matching?.id ?? 'current' : `device:${activeDesktop}`}
+    active={projectSurfaceShown ? preview?.id ?? matching?.id ?? 'current' : mobileId ? `mobile:${activeDesktop}:${mobileId}` : `device:${activeDesktop}`}
   >{projectControls}</WorkspaceTabs>;
   return (
     <NewChatWorkspace

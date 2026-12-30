@@ -181,7 +181,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const [submissionVersion, setSubmissionVersion] = useState(0);
   // "Not sent" line below the input. A submitted draft either leaves the input because the
   // send path took it, or it stays (or comes back) with the reason shown here.
-  const [notSent, setNotSent] = useState<{ reason: string; text: string } | null>(null);
+  const [notSent, setNotSent] = useState<{ reason: string; text: string; unconfirmed?: boolean } | null>(null);
   const submittedDraftRef = useRef<{ text: string; taken: boolean; at: number } | null>(null);
   const submitCheckTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const draftRef = useRef(followUpMessage);
@@ -378,7 +378,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   ]);
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (event.key === 'Enter' && !event.shiftKey) {
+      if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
         event.preventDefault();
         submitDraftRef.current('enter_key', event.currentTarget.textContent ?? followUpMessage);
       }
@@ -449,7 +449,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     showSpeakAction: shouldShowSpeakAction,
     keepVoiceAction,
   });
-  const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
+  const primaryActionDisabled = primaryActionMode === 'enqueue' ? todo?.queueDisabled : followUpDisabled;
   const isSendingRef = useRef(isSending);
   isSendingRef.current = isSending;
   const failSend = useCallback((reason: string, text: string, alreadyLogged = false) => {
@@ -473,6 +473,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   // Enter and the send button both submit through here, so they cannot disagree about
   // whether a follow-up is sent now or queued behind the running turn.
   const queueFollowUp = primaryActionMode === 'enqueue' && Boolean(enqueuePendingMessage);
+  const deliveryRef = useRef({ queueFollowUp, enqueuePendingMessage, onSendClick, disabled: primaryActionDisabled });
+  deliveryRef.current = { queueFollowUp, enqueuePendingMessage, onSendClick, disabled: primaryActionDisabled };
   const submitDraft = useCallback((source: 'enter_key' | 'send_button', latestMessage: string) => {
     // iOS can deliver the tap before React has acknowledged the latest input event, so
     // draft clearing must compare against the text being sent.
@@ -481,7 +483,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     });
     const text = latestMessage.trim();
     if (!text && pendingAttachments.length === 0) return;
-    if (queueFollowUp ? todo?.queueDisabled === true : followUpDisabled) {
+    // The flush above can change the running turn and the applicable action.
+    const { queueFollowUp, enqueuePendingMessage, onSendClick, disabled } = deliveryRef.current;
+    const prior = submittedDraftRef.current;
+    if (text && prior?.text === text && !prior.taken && Date.now() - prior.at < 1500) return;
+    if (disabled) {
       failSend('This chat cannot take a message right now. Try again in a moment.', text);
       return;
     }
@@ -512,11 +518,14 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         submitCheckTimerRef.current = setTimeout(check, 1500);
         return;
       }
-      if (!isSendingRef.current) failSend('This chat was not ready for the message. Press Enter to try again.', text);
+      if (isSendingRef.current) {
+        setNotSent({ unconfirmed: true, reason: 'Delivery unconfirmed. Check the conversation before retrying.', text });
+        return;
+      }
+      failSend('This chat was not ready for the message. Try again.', text);
     };
     submitCheckTimerRef.current = setTimeout(check, 1500);
-  }, [pendingAttachments.length, enqueuePendingMessage, failSend, followUpDisabled, onMessageChange, onSendClick,
-    queueFollowUp, sessionId, todo?.queueDisabled]);
+  }, [pendingAttachments.length, failSend, onMessageChange, sessionId]);
   submitDraftRef.current = submitDraft;
   useEffect(() => subscribeChatSendFailure(sessionId, reason => {
     const submitted = submittedDraftRef.current;
@@ -684,8 +693,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     else requestVoiceStart(sessionId);
   }, [isVoiceActive, requestVoiceStart, requestVoiceStop, sessionId, voiceAvailable, showError]);
   const handlePrimaryActionClick = useCallback(() => {
-    submitDraft('send_button', composerRef.current?.textContent ?? followUpMessage);
-  }, [followUpMessage, submitDraft]);
+    submitDraftRef.current('send_button', composerRef.current?.textContent ?? followUpMessage);
+  }, [composerRef, followUpMessage]);
   const voiceModeButton = (<VoiceWaveButton
               onClick={handleVoiceActionClick}
               disabled={false}
@@ -872,20 +881,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               </button>
             ) : (
               <>
-                {primaryActionMode === 'enqueue' ? (
+                {primaryActionMode !== 'speak' ? (
                   <button
+                    onMouseDown={event => event.preventDefault()}
                     onClick={handlePrimaryActionClick}
-                    disabled={todo?.queueDisabled}
-                    className={`aglit-accent-primary-button inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-60`}
-                    type="button"
-                    aria-label={t('chat.sendFollowUp')}
-                    title={t('chat.addMessageToQueue')}
-                  >
-                    <ChatComposerSendIcon size={actionIconSize} />
-                  </button>
-                ) : primaryActionMode !== 'speak' ? (
-                  <button
-                    onClick={handlePrimaryActionClick}
+                    title={primaryActionMode === 'enqueue' ? t('chat.addMessageToQueue') : undefined}
                     disabled={primaryActionDisabled}
                     className={`aglit-accent-primary-button inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full transition-all duration-200 ${
                       primaryActionDisabled
@@ -917,10 +917,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         <div
           className="h-4 truncate px-2 text-xs leading-4 text-red-600 dark:text-red-300"
           style={{ marginTop: 2 }}
-          data-send-state={notSent ? 'failed' : 'idle'}
+          data-send-state={notSent?.unconfirmed ? 'unconfirmed' : notSent ? 'failed' : 'idle'}
         >
           {notSent ? (
-            <span role="alert" title={`Not sent. ${notSent.reason}`}>Not sent. {notSent.reason}</span>
+            <span role="alert" title={notSent.reason}>{!notSent.unconfirmed && 'Not sent. '}{notSent.reason}</span>
           ) : startupStatusText ? (
             <span role="status" data-startup-status className="text-neutral-500 dark:text-neutral-400" title={startupStatusText}>{startupStatusText}</span>
           ) : null}

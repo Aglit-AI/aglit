@@ -1,7 +1,7 @@
-import { Globe, Monitor, Plus, X } from 'lucide-react';
+import { Globe, Monitor, Smartphone, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-type Display = { id: string; label: string; open: () => void };
+export type Display = { mobile?: boolean; host?: string; id: string; label: string; open: () => void };
 
 export function WorkspaceTabs({ desktops, projects, active, children }: {
   desktops: Display[];
@@ -38,13 +38,14 @@ export function WorkspaceTabs({ desktops, projects, active, children }: {
   return <div className="aglit-display-tabs relative shrink-0">
     <nav aria-label="Workspace displays" className="flex items-center gap-1 overflow-x-auto overscroll-x-contain px-2 py-1.5">
       {[desktops, projects].map((items, group) => {
-        const Icon = group ? Globe : Monitor;
-        return items.map(({ id, label, open }, index) => {
+        return items.map(({ id, label, open, mobile, host }, index) => {
+          const Icon = group ? Globe : mobile ? Smartphone : Monitor;
+          const title = host ? `${label} · ${host}` : label;
           const slot = index + 1 + (group ? desktops.length : 0);
           return (
           <button key={id} type="button" ref={active === id ? selected : undefined}
-            aria-label={`${label} ${group ? 'webview' : 'desktop'}`} aria-pressed={active === id}
-            title={slot <= 9 ? `${label} · Alt/Option + ${slot}` : label}
+            aria-label={`${label} ${group ? 'webview' : mobile ? `on ${host}` : 'desktop'}`} aria-pressed={active === id}
+            title={slot <= 9 ? `${title} · Alt/Option + ${slot}` : title}
             aria-keyshortcuts={slot <= 9 ? `Alt+${slot}` : undefined}
             onClick={() => { setSetup(false); if (active !== id) open(); }}
             className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-[13px] font-medium transition-colors ${

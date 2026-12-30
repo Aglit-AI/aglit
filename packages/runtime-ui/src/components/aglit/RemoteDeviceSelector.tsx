@@ -27,6 +27,7 @@ export interface RemoteHeaderDeviceOption {
   lastDesktopFrameUpdatedAt?: string;
   platform?: components['schemas']['PublicApiRemoteDesktopDevice']['platform'];
   enabled?: boolean;
+  localOnly?: boolean;
   registrationType?: 'personal' | 'shared' | 'managed';
   shared?: boolean;
   owned?: boolean;

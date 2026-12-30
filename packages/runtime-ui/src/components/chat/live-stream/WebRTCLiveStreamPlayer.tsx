@@ -1709,10 +1709,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [slowConnection, setSlowConnection] = useState(false);
   useEffect(() => {
     setSlowConnection(false);
-    if (!phoneDesktop || !showStatusOverlay || webRtcUnavailableMessage) return;
+    if (streamType !== 'desktop' || !showStatusOverlay || webRtcUnavailableMessage) return;
     const timer = window.setTimeout(() => setSlowConnection(true), 5000);
     return () => window.clearTimeout(timer);
-  }, [phoneDesktop, showStatusOverlay, webRtcUnavailableMessage, mediaScopeKey, preservedFrameKey]);
+  }, [streamType, showStatusOverlay, webRtcUnavailableMessage, mediaScopeKey, preservedFrameKey]);
   // Touch, pen, mouse and trackpad each fire several events per press; run Retry or Reconnect once.
   const retryActivatedAtRef = useRef(0);
   const activateRetryConnection = () => {
@@ -1722,9 +1722,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     onRetryConnection?.();
   };
   const connectingStatusText =
-    streamType === 'desktop'
-      ? 'Connecting to interactive desktop...'
-      : t('liveStream.visualWindow.connectingLiveStream');
+    stream.registeredDeviceId
+      ? `Connecting to ${stream.windowName || 'device'}…`
+      : streamType === 'desktop'
+        ? 'Connecting to interactive desktop...'
+        : t('liveStream.visualWindow.connectingLiveStream');
   const statusOverlay = showStatusOverlay ? (
     <div className="relative z-10 flex items-center gap-2 rounded-md bg-black/80 px-3 py-2 text-slate-200">
       {!webRtcUnavailableMessage && !showPreservedDecodedFrame ? (
