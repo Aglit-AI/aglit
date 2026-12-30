@@ -1185,10 +1185,19 @@ const writeJsonFileAtomicallySync = (targetPath: string, value: unknown): void =
   }
 };
 
+const invocationWriteRetries = new Map<string, NodeJS.Timeout>();
+const cancelInvocationWriteRetry = (streamId: string) => {
+  const timer = invocationWriteRetries.get(streamId);
+  if (timer) clearTimeout(timer);
+  invocationWriteRetries.delete(streamId);
+};
+
 const persistActiveInvocationRecord = (
   streamId: string,
-  entry: ProviderInvocationRegistryEntry
+  entry: ProviderInvocationRegistryEntry,
+  attempt = 0
 ) => {
+  cancelInvocationWriteRetry(streamId);
   try {
     const record: PersistedInvocationEntry = {
       streamId,
@@ -1216,11 +1225,27 @@ const persistActiveInvocationRecord = (
     hmrState.persistedInvocationRecordsCache?.set(path.basename(invocationPath), record);
     hmrState.persistedInvocationRecordsCacheReady = true;
   } catch (error) {
+    // Windows readers can briefly deny atomic replacement. Never sleep on the
+    // main thread, unlink the destination, or replay an old snapshot after release.
+    if (process.platform === 'win32' && attempt < 3 &&
+        ['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '') &&
+        activeProviderInvocations.get(streamId) === entry) {
+      const timer = setTimeout(() => {
+        invocationWriteRetries.delete(streamId);
+        if (activeProviderInvocations.get(streamId) === entry) {
+          persistActiveInvocationRecord(streamId, entry, attempt + 1);
+        }
+      }, 40 * 4 ** attempt);
+      timer.unref();
+      invocationWriteRetries.set(streamId, timer);
+      return;
+    }
     console.warn('⚠️ [ProviderInvocationRegistry] Failed to persist invocation record:', error);
   }
 };
 
 const removePersistedInvocationRecord = (streamId: string) => {
+  cancelInvocationWriteRetry(streamId);
   const invocationPath = getInvocationPath(streamId);
   try {
     fs.unlinkSync(invocationPath);
@@ -4625,13 +4650,22 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       firstEventResolve = resolve;
     });
     let firstEventTimeout: NodeJS.Timeout | null = null;
+    // Cold task preparation can outlast the ordinary 30s chat deadline.
+    // Keep an explicit operator timeout and the caller's abort signal authoritative.
+    const startupTimeoutMs = taskRunIdentity && !process.env.AGLIT_INVOCATION_FIRST_EVENT_TIMEOUT_MS
+      ? 120_000
+      : INVOCATION_FIRST_EVENT_TIMEOUT_MS;
     const firstEventTimeoutPromise = new Promise<'timeout'>(resolve => {
-      firstEventTimeout = setTimeout(() => resolve('timeout'), INVOCATION_FIRST_EVENT_TIMEOUT_MS);
+      firstEventTimeout = setTimeout(() => resolve('timeout'), startupTimeoutMs);
     });
     const drainPromise = drainSseStream(reader, {
       stopOnEventTypes: ['session_stop', 'session_finalized'],
       stopOnSystemToolActions,
       onEvent: event => {
+        if (event.type === 'provider_run_attached' &&
+            (!taskRunIdentity || event.runId !== taskRunIdentity.runId || event.sessionId !== sessionId)) {
+          return;
+        }
         if (event.type === 'provider_invocation_launch_deferred') {
           launchDeferred = true;
         }
@@ -4671,7 +4705,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     }
     if (startupResult !== 'event') {
       console.error(
-        `[invokeSession] Provider stream ${startupResult === 'timeout' ? `emitted no event within ${INVOCATION_FIRST_EVENT_TIMEOUT_MS}ms` : 'ended before its first event'} for session ${sessionId}`
+        `[invokeSession] Provider stream ${startupResult === 'timeout' ? `emitted no event within ${startupTimeoutMs}ms` : 'ended before its first event'} for session ${sessionId}`
       );
       try {
         await reader.cancel();

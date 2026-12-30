@@ -3931,9 +3931,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const transportPreparedAt = performance.now();
       // This read uses the already resolved project and employee, independently
       // of prompt assembly and session writes. Join it before using the guidance.
-      const projectGitGuidanceRead = projectGitBinding ? import('../devices/task-reassignment-project')
-        .then(({ describeSyncedProjectGitHost }) => describeSyncedProjectGitHost(storageManager, employeeId, projectGitBinding))
-        .catch(() => undefined) : undefined;
+      const projectGitGuidanceRead = projectGitBinding
+        ? resolveOptionalProviderContextForTest(
+            'project_git_guidance',
+            import('../devices/task-reassignment-project').then(({ describeSyncedProjectGitHost }) =>
+              describeSyncedProjectGitHost(storageManager, employeeId, projectGitBinding)
+            ),
+            undefined
+          )
+        : undefined;
       // PREWARM MODE: Use minimal context for fast greeting generation
       // This reduces UPL from ~60s to ~5s by skipping expensive operations
       let memoryText: string | null = null;
@@ -5255,6 +5261,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   terminateChild('SIGTERM');
                   cleanupResources();
                   throw error;
+                }
+                // Only the verified internal caller needs this receipt. The provider owns
+                // this exact run now, even if native initialization has not produced text.
+                // A disconnected observer must never terminate an attached provider.
+                if (internalDispatch && requestBodyTaskRunIdentity && !res.writableEnded && !res.destroyed) {
+                  try {
+                    const receipt = { type: 'provider_run_attached', sessionId: actualSessionId, runId: sessionConfigTaskRunId };
+                    res.write('data: ' + JSON.stringify(receipt) + '\n\n');
+                  } catch {
+                    console.warn('[ProviderInvocationRouter] Task launch receipt stream closed');
+                  }
                 }
               }
               let jsonLineBuffer = '';

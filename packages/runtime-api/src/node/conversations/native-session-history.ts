@@ -89,7 +89,7 @@ const readConfig = (file: string): Record<string, any> | null => {
 // main runtime loop while retaining the metadata and ownership checks.
 type ConfigSnapshot = { file: string; revision: string; value: Record<string, any> };
 const configRevision = (stat: fs.BigIntStats) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
-async function readConfigAsync(file: string, signal?: AbortSignal, snapshot?: { current?: ConfigSnapshot }): Promise<Record<string, any> | null> {
+async function readConfigAsync(file: string, signal?: AbortSignal, snapshot?: { current?: ConfigSnapshot }, retries = 2): Promise<Record<string, any> | null> {
   signal?.throwIfAborted();
   try {
     const namedFile = await fs.promises.lstat(file, { bigint: true });
@@ -101,8 +101,12 @@ async function readConfigAsync(file: string, signal?: AbortSignal, snapshot?: { 
     try {
       const openFile = await handle.stat({ bigint: true });
       assertConfigFile(openFile);
-      if (openFile.dev !== namedFile.dev || openFile.ino !== namedFile.ino)
+      if (openFile.dev !== namedFile.dev || openFile.ino !== namedFile.ino) {
+        // An atomic session-config replacement raced the open. Restart all
+        // path and handle checks without accepting bytes from either version.
+        if (retries > 0) return readConfigAsync(file, signal, snapshot, retries - 1);
         throw Error('Native history metadata changed during read');
+      }
       signal?.throwIfAborted();
       const text = await handle.readFile('utf8');
       signal?.throwIfAborted();
