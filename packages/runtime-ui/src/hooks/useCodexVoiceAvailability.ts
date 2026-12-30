@@ -1,42 +1,35 @@
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { modelProxyAction } from '../components/setup/model-proxy-action';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
+import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { selectedCatalogVoiceAvailable } from '../utils/selectedCatalogVoiceAvailable';
 
-/** Only the selected employee account may advertise voice, never a global default. */
+const retryDelays = [1000, 3000, 10000];
+
+/** Share only the availability flag. The device still authorizes each voice launch. */
 export function useCodexVoiceAvailability(provider: string | null | undefined, nativeAvailable: boolean | undefined,
   employeeId: string | null | undefined, connectionId?: string | null, targetDeviceId?: string | null) {
-  // Existing chats keep their device even when the new-chat recipient changes.
-  const deviceId = useRemoteScopeStore(state => targetDeviceId === undefined ? state.deviceId : targetDeviceId);
+  const account = useWebChatDockStore(state => state.accountScopeKey);
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
-  const scope = JSON.stringify([employeeId,deviceId,epoch,provider,connectionId]);
-  const [capability, setCapability] = useState<{scope:string;available:boolean}>();
-  useEffect(() => {
-    setCapability(undefined);
-    if (nativeAvailable !== undefined || !employeeId) return;
-    let alive = true, pending = false, failures = 0;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const refresh = async () => {
-      if (!alive || pending) return;
-      if (retry) { clearTimeout(retry); retry = undefined; }
-      pending = true;
-      try {
-        const {catalog_result} = await modelProxyAction({model_action:'catalog',employee_id:employeeId,
-          ...(connectionId ? {use_model_proxy:true,connection_id:connectionId} : {})},deviceId ?? undefined);
-        const available = selectedCatalogVoiceAvailable(catalog_result,provider,connectionId);
-        if (alive) { failures = 0; setCapability({scope,available}); }
-      } catch {
-        if (alive) {
-          // A failed read says nothing about the last confirmed capability in this scope.
-          // Retry read-only discovery after a transient update/auth transport error.
-          // This is bounded, cancelled on scope change, and never replays a mutation.
-          if (failures < 3) retry = setTimeout(refresh,[1000,3000,10000][failures++]);
-        }
-      } finally { pending = false; }
-    };
-    void refresh();
-    window.addEventListener('focus',refresh);
-    return () => { alive = false; if (retry) clearTimeout(retry); window.removeEventListener('focus',refresh); };
-  }, [scope,nativeAvailable,employeeId,deviceId,provider,connectionId]);
-  return nativeAvailable ?? Boolean(capability?.scope === scope && capability.available);
+  const routeDevice = useRemoteScopeStore(state => state.deviceId);
+  const apiBase = useRemoteScopeStore(state => state.apiBasePath);
+  const identity = useRemoteScopeStore(state => state.activeContext?.authenticatedEmail);
+  const deviceId = targetDeviceId === undefined ? routeDevice : targetDeviceId;
+  const capability = useQuery({
+    queryKey: ['voice-available', account, epoch, identity, apiBase, routeDevice, deviceId, employeeId, provider, connectionId],
+    enabled: nativeAvailable === undefined && Boolean(employeeId),
+    staleTime: 15_000,
+    gcTime: 30_000,
+    retry: retryDelays.length,
+    retryDelay: attempt => retryDelays[attempt] ?? 10000,
+    queryFn: async () => {
+      if (!employeeId) return false;
+      const { catalog_result } = await modelProxyAction({
+        model_action: 'catalog', employee_id: employeeId,
+        ...(connectionId ? { use_model_proxy: true, connection_id: connectionId } : {}),
+      }, deviceId ?? undefined);
+      return selectedCatalogVoiceAvailable(catalog_result, provider, connectionId);
+    },
+  });
+  return nativeAvailable ?? (capability.data === true);
 }

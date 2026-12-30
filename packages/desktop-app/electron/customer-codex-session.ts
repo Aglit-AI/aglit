@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {codexAccessTokenExpiresSoon, refreshCustomerCodexSession} from '../../model-proxy-service/src/server';
+import {codexAccessTokenExpiresSoon, isCustomerCodexRefreshDeferred, refreshCustomerCodexSession} from '../../model-proxy-service/src/server';
 
 const registryKey=Symbol.for('aglit.customer-native-codex-session-v1');
 const openingKey=Symbol.for('aglit.customer-native-codex-session-opening-v1');
@@ -106,7 +106,11 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
         await assertCurrent();
         const current = await deps.credential();
         let previousIdToken: string;
-        try { previousIdToken = validate(current).id_token; } finally { current.fill(0); }
+        try {
+          const tokens = validate(current);
+          if (isCustomerCodexRefreshDeferred(tokens.refresh_token)) return false;
+          previousIdToken = tokens.id_token;
+        } finally { current.fill(0); }
         const passed=await refreshCustomerCodexSession(deps.home,async bytes=>{
           await assertCurrent();
           const renewed = validate(bytes);
@@ -124,7 +128,10 @@ async function openCustomerCodexSession(deps:Dependencies,directory:fs.Stats,reg
           if (pending) await pending;
           let bytes = await deps.credential();
           try {
-            if (codexAccessTokenExpiresSoon(validate(bytes).access_token)) {
+            const tokens = validate(bytes);
+            if (codexAccessTokenExpiresSoon(tokens.access_token)) {
+              // Fail before acquiring the refresh lane or reading the same file again.
+              if (isCustomerCodexRefreshDeferred(tokens.refresh_token)) throw unavailable();
               bytes.fill(0);
               if (!await refresh()) throw unavailable();
               bytes = await deps.credential();

@@ -1,13 +1,13 @@
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
-import { Check, ChevronDown, Settings } from 'lucide-react';
+import { Check, ChevronDown, Search, Settings } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNativeWorkspaceEmployees } from '../../../hooks/useNativeWorkspaceEmployees';
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
-import { getDeviceEmployeeEmployeeId, mergeCanonicalDeviceOptions } from '../../aglit/RemoteEmployeeSelector.model';
+import { getDeviceEmployeeEmployeeId, isDeviceOffline, mergeCanonicalDeviceOptions } from '../../aglit/RemoteEmployeeSelector.model';
 import { useOpenWindowedChat } from '../new-chat/WindowedChatButton';
 
-type Recipient = { employeeId: string; deviceId: string; name: string; team: string; teamId: string };
+type Recipient = { employeeId: string; deviceId: string; name: string; team: string; teamId: string; status?: string };
 
 export function ChatEmployeePicker({ chat, name, onSettings, onCreated }: {
   chat: MiniChatDescriptor;
@@ -59,16 +59,19 @@ function EmployeeList({ chat, onClose, onChoose, onSettings }: {
   const devices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const workspace = useNativeWorkspaceEmployees();
   useEffect(() => {
+    // The account stream already refreshes populated rosters on revision and reconnect.
+    if (devices.length) return;
     const refresh = useRemoteBootstrapStore.getState().onRefreshRemoteHeaderDevices;
     if (refresh) void Promise.resolve(refresh()).catch(() => {
       // Keep the last known roster available if a refresh fails.
     });
-  }, []);
+  }, [devices.length]);
   const people = new Map<string, Recipient>();
   for (const device of mergeCanonicalDeviceOptions(devices)) {
     const employeeId = device.employeeId?.trim() || getDeviceEmployeeEmployeeId(device);
     if (!employeeId || !device.deviceId || !device.deviceName || people.has(employeeId)) continue;
     people.set(employeeId, { employeeId, deviceId: device.deviceId, name: device.deviceName,
+      status: device.enabled === false ? 'Disabled' : isDeviceOffline(device) ? 'Offline' : undefined,
       team: device.employeeTeam?.name?.trim() || PERSONAL_TEAM_NAME,
       teamId: device.employeeTeam?.id || 'personal' });
   }
@@ -91,32 +94,39 @@ function EmployeeList({ chat, onClose, onChoose, onSettings }: {
   }
   return (
     <div role="dialog" aria-label="Choose employee"
-      className="absolute inset-x-2 top-full z-50 rounded-xl border border-neutral-200 bg-white p-2 text-sm text-neutral-900 shadow-xl"
+      className="absolute inset-x-2 top-full z-50 rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] p-2 text-sm text-[var(--aglit-color-text)] shadow-xl"
       onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
-      <input autoFocus type="search" placeholder="Search employees or teams" aria-label="Search employees or teams"
-        className="mb-1 w-full rounded-lg bg-neutral-100 px-3 py-2" value={query}
-        onChange={event => setQuery(event.target.value)} />
-      <div className="max-h-48 overflow-y-auto overscroll-contain">
+      <label className="mb-1 flex items-center gap-2 rounded-xl border border-[var(--aglit-line-soft)] px-3 focus-within:border-current">
+        <Search aria-hidden="true" size={16} className="shrink-0 text-[var(--aglit-color-secondary)]" />
+        <input autoFocus type="search" placeholder="Search employees or teams" aria-label="Search employees or teams"
+          className="min-h-11 min-w-0 flex-1 bg-transparent outline-none" value={query}
+          onChange={event => setQuery(event.target.value)} />
+      </label>
+      <div className="max-h-[min(18rem,40dvh)] overflow-y-auto overscroll-contain">
+        {workspace.error && <p role="status" className="p-2 text-xs">{workspace.error}
+          <button type="button" className="ml-2 underline" onClick={workspace.retry}>Retry</button>
+        </p>}
         {[...teams].map(([id, { label, members }]) => (
           <section key={id} aria-label={label} className="py-1">
-            <h3 className="px-3 py-1 text-xs font-semibold text-neutral-500">{label}</h3>
+            <h3 className="px-3 py-1 text-xs font-semibold text-[var(--aglit-color-secondary)]">{label}</h3>
             {members.map(person => {
               const current = person.employeeId === chat.employeeId;
               return (
                 <button type="button" key={person.employeeId} aria-current={current}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-neutral-100"
+                  className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left hover:bg-neutral-500/10 aria-[current=true]:bg-neutral-500/10 aria-[current=true]:font-semibold"
                   onClick={() => { onClose(); if (!current) onChoose(person); }}>
                   <span className="min-w-0 flex-1 truncate">{person.name}</span>
+                  {person.status && <span className="text-xs text-[var(--aglit-color-secondary)]">{person.status}</span>}
                   {current && <Check className="h-4 w-4" aria-hidden="true" />}
                 </button>
               );
             })}
           </section>
         ))}
-        {!results.length && <p className="p-3 text-neutral-500">No employees found</p>}
+        {!results.length && <p className="p-3 text-[var(--aglit-color-secondary)]">No employees found</p>}
       </div>
       {chat.sessionId && onSettings && <button type="button" onClick={() => { onClose(); onSettings(); }}
-        className="flex w-full items-center gap-2 border-t border-neutral-100 px-3 py-2 hover:bg-neutral-100">
+        className="flex w-full items-center gap-2 border-t border-[var(--aglit-line-soft)] px-3 py-3 hover:bg-neutral-500/10">
         <Settings className="h-4 w-4" aria-hidden="true" />Chat settings
       </button>}
     </div>

@@ -164,6 +164,22 @@ import {
 } from '../utils/sessionStreaming';
 import { resolveRemoteChatBootstrapLoading } from './remoteChatBootstrapLoading';
 
+function latestSessionThumbnail(sessionId: string): string | null {
+  let latest: VisualFrame | undefined;
+  for (const stream of Object.values(useLiveStreamStore.getState().streams[sessionId] ?? {})) {
+    for (const frame of stream.frames ?? []) {
+      if (frame?.type === 'visual' && typeof frame.path === 'string' &&
+          (!latest || (frame.timestamp ?? 0) > (latest.timestamp ?? 0))) latest = frame;
+    }
+  }
+  if (!latest) return null;
+  const path = buildSessionAssetUrl(latest.path);
+  if (!path) return null;
+  const scoped = resolveScopedSecureMediaUrl(path) ?? path;
+  try { return new URL(scoped, window.location.origin).toString(); }
+  catch { return scoped; }
+}
+
 // Use LiveStream directly - unified type with required identity fields
 type PersistedStreamSnapshot = LiveStream;
 
@@ -376,13 +392,6 @@ const SESSION_VALIDATION_TRANSIENT_STATUSES = new Set([
 const HTML_DOCUMENT_PREFIX_RE = /^\s*<(?:!doctype\s+html|html\b)/i;
 const USER_MODE_MAX_AUTO_RETRIES = 6;
 const PUBLIC_MODE_MAX_AUTO_RETRIES = 12;
-const REMOTE_CHAT_CACHE_VERSION = 2;
-const REMOTE_CHAT_CACHE_KEY_PREFIX = 'aglit:remote-chat-cache:v1';
-const REMOTE_CHAT_CACHE_MAX_MESSAGES = 40;
-const REMOTE_CHAT_CACHE_MAX_STRING_LENGTH = 2000;
-const REMOTE_CHAT_CACHE_MAX_ARRAY_ITEMS = 12;
-const REMOTE_CHAT_CACHE_MAX_OBJECT_KEYS = 20;
-const REMOTE_CHAT_CACHE_MAX_DEPTH = 3;
 const DESKTOP_RESTART_NOTICE = 'Desktop app disconnected. Reconnecting automatically...';
 const DESKTOP_RESTART_ERROR =
   'Desktop app appears to have restarted or crashed. Open the desktop app again, then retry.';
@@ -408,186 +417,6 @@ const REMOTE_ENCRYPTION_REPAIR_REASONS = new Set([
   'e2e_decrypt_failed',
 ]);
 const MAX_RECONNECTABLE_AUTH_RETRIES = 4;
-
-interface RemoteChatCachedState {
-  version: number;
-  scope: 'user' | 'public';
-  savedAt: number;
-  employeeId: string | null;
-  sessionId: string | null;
-  chatMode: ChatUIMode;
-  agent: ApiAgent | null;
-  config: RemoteChatConfigPayload | null;
-  initialSessionSnapshot: SessionConversation | null;
-}
-
-const buildRemoteChatCacheKey = (
-  scope: 'user' | 'public',
-  employeeId: string | null,
-  sessionId: string | null
-): string => {
-  const normalizedAgent =
-    typeof employeeId === 'string' && employeeId.trim().length > 0 ? employeeId : 'any';
-  const normalizedSession =
-    typeof sessionId === 'string' && sessionId.trim().length > 0 ? sessionId : 'latest';
-  return `${REMOTE_CHAT_CACHE_KEY_PREFIX}:${scope}:${normalizedAgent}:${normalizedSession}`;
-};
-
-const sanitizeConfigForCache = (
-  config: RemoteChatConfigPayload | null
-): RemoteChatConfigPayload | null => {
-  if (!config) {
-    return null;
-  }
-  return {
-    preferences: config.preferences,
-    initialMessage: config.initialMessage ?? null,
-    customThemeCss: config.customThemeCss ?? null,
-    requireApiKey: config.requireApiKey,
-    authMode: config.authMode,
-    allowedEmailPatterns: config.allowedEmailPatterns,
-    activeSessionId: config.activeSessionId ?? null,
-    defaultVoiceMode: config.defaultVoiceMode,
-  };
-};
-
-const sanitizeConversationForCache = (
-  conversation: SessionConversation | null
-): SessionConversation | null => {
-  if (!conversation) {
-    return null;
-  }
-
-  const sanitizeStringForCache = (value: unknown): string => {
-    if (typeof value !== 'string') {
-      return '';
-    }
-    return value.length > REMOTE_CHAT_CACHE_MAX_STRING_LENGTH
-      ? `${value.slice(0, REMOTE_CHAT_CACHE_MAX_STRING_LENGTH)}...`
-      : value;
-  };
-
-  const sanitizeValueForCache = (value: unknown, depth = 0): unknown => {
-    if (
-      value == null ||
-      typeof value === 'boolean' ||
-      typeof value === 'number' ||
-      typeof value === 'bigint'
-    ) {
-      return value;
-    }
-    if (typeof value === 'string') {
-      return sanitizeStringForCache(value);
-    }
-    if (value instanceof Date) {
-      return value;
-    }
-    if (depth >= REMOTE_CHAT_CACHE_MAX_DEPTH) {
-      return undefined;
-    }
-    if (Array.isArray(value)) {
-      return value
-        .slice(-REMOTE_CHAT_CACHE_MAX_ARRAY_ITEMS)
-        .map(item => sanitizeValueForCache(item, depth + 1))
-        .filter(item => item !== undefined);
-    }
-    if (typeof value === 'object') {
-      const entries = Object.entries(value as Record<string, unknown>).filter(
-        ([key]) =>
-          key !== 'fullToolData' &&
-          key !== 'filePath' &&
-          key !== 'recordings' &&
-          key !== 'liveStreamSnapshots' &&
-          key !== 'rawContent'
-      );
-      const sanitizedEntries = entries
-        .slice(0, REMOTE_CHAT_CACHE_MAX_OBJECT_KEYS)
-        .map(([key, entryValue]) => [key, sanitizeValueForCache(entryValue, depth + 1)] as const)
-        .filter(([, entryValue]) => entryValue !== undefined);
-      return Object.fromEntries(sanitizedEntries);
-    }
-    return undefined;
-  };
-
-  const sanitizedMessages = Array.isArray(conversation.messages)
-    ? conversation.messages.slice(-REMOTE_CHAT_CACHE_MAX_MESSAGES).map(message => ({
-        ...message,
-        content: sanitizeStringForCache(message.content),
-        attachments: Array.isArray(message.attachments)
-          ? message.attachments.slice(-6).map(attachment => ({
-              ...attachment,
-              name: sanitizeStringForCache(attachment.name),
-              sessionAssetUri:
-                typeof attachment.sessionAssetUri === 'string'
-                  ? sanitizeStringForCache(attachment.sessionAssetUri)
-                  : attachment.sessionAssetUri,
-              url:
-                typeof attachment.url === 'string'
-                  ? sanitizeStringForCache(attachment.url)
-                  : attachment.url,
-              relativePath:
-                typeof attachment.relativePath === 'string'
-                  ? sanitizeStringForCache(attachment.relativePath)
-                  : attachment.relativePath,
-              localUri: null,
-            }))
-          : undefined,
-        metadata: sanitizeValueForCache(message.metadata) as Record<string, unknown> | undefined,
-      }))
-    : [];
-
-  // Tool execution history and approval state are too volatile for remote-page cache.
-  // Restoring them creates stale approval/tool UI before live session state hydrates.
-  const sanitizedToolExecutions: SessionConversation['toolExecutions'] = [];
-  const sanitizedSessionContext = {
-    ...((sanitizeValueForCache(conversation.sessionContext) ??
-      {}) as SessionConversation['sessionContext']),
-    hasPendingApproval: false,
-  };
-
-  return {
-    id: conversation.id,
-    employeeId: conversation.employeeId,
-    agentName: sanitizeStringForCache(
-      normalizeRemoteAgentDisplayName(conversation.agentName) ?? conversation.agentName
-    ),
-    sessionPath: '',
-    startTime: conversation.startTime,
-    lastActivity: conversation.lastActivity,
-    title: sanitizeStringForCache(conversation.title),
-    messages: sanitizedMessages,
-    toolExecutions: sanitizedToolExecutions,
-    pausedAction: null,
-    sessionContext: sanitizedSessionContext,
-    bugs: sanitizeValueForCache(conversation.bugs) as SessionConversation['bugs'],
-  };
-};
-
-const isPlaceholderConversationSnapshot = (
-  conversation: SessionConversation | null | undefined
-): boolean =>
-  (conversation?.sessionContext as { __aglitPlaceholderSnapshot?: boolean } | undefined)
-    ?.__aglitPlaceholderSnapshot === true;
-
-const isStorageQuotaError = (error: unknown): boolean => {
-  if (!error) {
-    return false;
-  }
-  const message =
-    error instanceof Error ? error.message : typeof error === 'string' ? error : String(error);
-  return /quota/i.test(message) || /storage/i.test(message) || /exceeded/i.test(message);
-};
-
-const clearRemoteChatCache = (storage: Storage) => {
-  const keysToDelete: string[] = [];
-  for (let index = 0; index < storage.length; index += 1) {
-    const key = storage.key(index);
-    if (typeof key === 'string' && key.startsWith(REMOTE_CHAT_CACHE_KEY_PREFIX)) {
-      keysToDelete.push(key);
-    }
-  }
-  keysToDelete.forEach(key => storage.removeItem(key));
-};
 
 const buildSessionPlaceholderSnapshot = (
   sessionId: string,
@@ -930,24 +759,6 @@ const extractChatRouteParams = (
   };
 };
 
-const resolveRemoteChatSurface = (
-  search: string | null | undefined
-): 'chat' | 'home' | 'new-chat' | 'container' | null => {
-  if (typeof search !== 'string') {
-    return null;
-  }
-  const surface = new URLSearchParams(search).get('surface')?.trim().toLowerCase();
-  if (
-    surface === 'chat' ||
-    surface === 'home' ||
-    surface === 'new-chat' ||
-    surface === 'container'
-  ) {
-    return surface;
-  }
-  return null;
-};
-
 const normalizeExamplePhrases = (input: unknown): ApiAgent['examplePhrases'] => {
   if (!Array.isArray(input)) {
     return [];
@@ -1193,7 +1004,9 @@ interface RemoteChatPageProps {
 
 export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   const route = useRemoteRouteStore();
-  const scope = useRemoteScopeStore();
+  const scopeDeviceId = useRemoteScopeStore(state => state.activeContext?.deviceId || state.deviceId);
+  const cacheEpoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const authReady = useRemoteScopeStore(state => state.authReady);
   const matchedRoute =
     typeof window === 'undefined' ? null : matchRemoteRoute(window.location.pathname);
   const identifier = matchedRoute?.page === 'chat' ? matchedRoute.sessionId : null;
@@ -1206,7 +1019,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     matchedRoute.employeeId === mobileNativeRuntimeEmployeeId() &&
     (!selectedDevice || selectedDevice === phoneDevice);
   const deviceId = matchedRoute?.deviceId || route.deviceId ||
-    (localChat ? phoneDevice : null) || scope.activeContext?.deviceId || scope.deviceId;
+    (localChat ? phoneDevice : null) || scopeDeviceId;
   const savedOwner = useWebChatDockStore(
     state => state.chats.find(chat =>
       chat.sessionId === identifier && chat.deviceId === deviceId
@@ -1227,7 +1040,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   );
   const [retryRevision, setRetryRevision] = useState(0);
   const presentationKey = JSON.stringify([
-    identifier, deviceId, employeeId, scope.cacheEpoch, accountScopeKey,
+    identifier, deviceId, employeeId, cacheEpoch, accountScopeKey,
     warmChatReadInvalidation(accountScopeKey, deviceId, identifier),
   ]);
   const key = JSON.stringify([presentationKey, retryRevision]);
@@ -1335,7 +1148,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     Boolean(identifier && deviceId),
     resolveTarget,
     applyTarget,
-    !scope.authReady
+    !authReady
   );
 
   useEffect(() => {
@@ -1356,7 +1169,7 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     : retainable(lastGood) ? lastGood : warmHistory;
 
   if (identifier) {
-    if (resolution === 'loading' && !retainedHistory && scope.authReady && props.localSubmissionPreview)
+    if (resolution === 'loading' && !retainedHistory && authReady && props.localSubmissionPreview)
       return <>{props.localSubmissionPreview}</>;
     if (resolution === 'loading' && !retainedHistory) return (
       <RemoteChatLoadingState key={key} onRetry={() => setRetryRevision(value => value + 1)} />
@@ -1487,7 +1300,6 @@ function ResolvedRemoteChatPage({
     sessionId: string | null;
     at: number;
   } | null>(null);
-  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
   const pendingRemoteNewChatLaunchSessionIdRef = useRef<string | null>(null);
   const pendingRemoteNewChatLaunchRetryAttemptsRef = useRef<Map<string, number>>(new Map());
@@ -1497,8 +1309,6 @@ function ResolvedRemoteChatPage({
   const [processingRemoteNewChatLaunchSessionId, setProcessingRemoteNewChatLaunchSessionId] =
     useState<string | null>(null);
   const [remoteNewChatLaunchGateVersion, setRemoteNewChatLaunchGateVersion] = useState(0);
-  const sessionStatusRef = useRef<Record<string, string | undefined>>({});
-  const sessionThumbnailRef = useRef<Record<string, string | null | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const hasExplicitForkParamRef = useRef(false);
   const hasExplicitModeParamRef = useRef(false);
@@ -1716,6 +1526,10 @@ function ResolvedRemoteChatPage({
     sessionIdParam,
     floatingChatViewport,
   ]);
+  const compactSessionId = compactDockChat?.sessionId;
+  const compactRunActive = useSessionStreamingStore(state =>
+    !!compactSessionId && deriveSessionActivityState(state.activeSessions[compactSessionId] ?? {}).isRunActive
+  );
   const activeChatTitle = compactDockChat?.title?.trim();
   useEffect(() => {
     if (!activeChatTitle) return;
@@ -1766,7 +1580,7 @@ function ResolvedRemoteChatPage({
     sessionId: string;
     message: string;
   } | null>(null);
-  const cacheHydratedRef = useRef(false);
+
   // Track whether signing key restoration from React Native is complete
   // This prevents session validation from racing ahead before keys are available
   const [signingKeysRestored, setSigningKeysRestored] = useState(() => {
@@ -2567,11 +2381,6 @@ function ResolvedRemoteChatPage({
   const isPublicChat = resolvedChatMode === 'public';
   const isScopedRemoteWorkspaceChat = isScopedRemoteChatRoute();
   const canShowEmailLoginDialog = isPublicChat || isScopedRemoteWorkspaceChat;
-  const cacheScope = useMemo<'user' | 'public'>(
-    () => (isPublicChat ? 'public' : 'user'),
-    [isPublicChat]
-  );
-
   const rewriteCurrentRemoteUrl = useCallback((params: URLSearchParams) => {
     if (typeof window === 'undefined') {
       return;
@@ -2834,235 +2643,12 @@ function ResolvedRemoteChatPage({
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || cacheHydratedRef.current) {
-      return;
-    }
-
-    const matchedRemoteRoute = matchRemoteRoute(window.location.pathname);
-    if (matchedRemoteRoute.matched || isRemoteAccessPagePath(window.location.pathname)) {
-      const pathParams = extractChatRouteParams(window.location.pathname);
-      const requestedEmployeeId = remoteRouteEmployeeId || pathParams.employeeId;
-      const requestedSessionId = remoteRouteSessionId || pathParams.sessionId;
-      const keys = Array.from(
-        new Set([
-          buildRemoteChatCacheKey(cacheScope, requestedEmployeeId, requestedSessionId),
-          buildRemoteChatCacheKey(cacheScope, requestedEmployeeId, null),
-          buildRemoteChatCacheKey(cacheScope, null, requestedSessionId),
-          buildRemoteChatCacheKey(cacheScope, null, null),
-        ])
-      );
-      keys.forEach(key => window.localStorage.removeItem(key));
-      cacheHydratedRef.current = true;
-      console.log('[RemoteChatPage] Scoped remote route cache handling', {
-        pathname: window.location.pathname,
-        requestedEmployeeId,
-        requestedSessionId,
-        routeId: matchedRemoteRoute.routeId,
-        preservedCache: false,
-      });
-      return;
-    }
-
-    const params = new URLSearchParams(window.location.search);
-    const pathParams = extractChatRouteParams(window.location.pathname);
-    const requestedSurface = initialSurface ?? resolveRemoteChatSurface(window.location.search);
-    const querySessionId = params.get('sessionId')?.trim() || null;
-    const requestedEmployeeId = pathParams.employeeId;
-    const requestedSessionId = querySessionId || pathParams.sessionId;
-    const shouldForceFreshSession =
-      (requestedSurface === 'new-chat' ||
-        requestedSurface === 'desktop' ||
-        requestedSurface === 'terminal') &&
-      !requestedSessionId;
-    const keys = Array.from(
-      new Set([
-        buildRemoteChatCacheKey(cacheScope, requestedEmployeeId, requestedSessionId),
-        buildRemoteChatCacheKey(cacheScope, requestedEmployeeId, null),
-        buildRemoteChatCacheKey(cacheScope, null, requestedSessionId),
-        buildRemoteChatCacheKey(cacheScope, null, null),
-      ])
-    );
-
-    if (shouldForceFreshSession) {
-      cacheHydratedRef.current = true;
-      console.log('[RemoteChatPage] Skipping cached chat restore for fresh remote surface', {
-        requestedSurface,
-      });
-      return;
-    }
-
-    let restored = false;
-    for (const key of keys) {
-      try {
-        const raw = window.localStorage.getItem(key);
-        if (!raw) {
-          continue;
-        }
-        const parsed = JSON.parse(raw) as RemoteChatCachedState;
-        if (
-          !parsed ||
-          parsed.version !== REMOTE_CHAT_CACHE_VERSION ||
-          parsed.scope !== cacheScope
-        ) {
-          continue;
-        }
-
-        const cachedEmployeeId =
-          typeof parsed.employeeId === 'string' && parsed.employeeId.trim().length > 0
-            ? parsed.employeeId.trim()
-            : null;
-        const cachedSessionId =
-          typeof parsed.sessionId === 'string' && parsed.sessionId.trim().length > 0
-            ? parsed.sessionId.trim()
-            : null;
-        if (requestedEmployeeId && cachedEmployeeId && cachedEmployeeId !== requestedEmployeeId) {
-          continue;
-        }
-        if (requestedSessionId && cachedSessionId && cachedSessionId !== requestedSessionId) {
-          continue;
-        }
-
-        if (!requestedEmployeeId && cachedEmployeeId) {
-          const normalizedCachedEmployeeId = resolveRemoteConversationEmployeeId(
-            window.location.pathname,
-            cachedEmployeeId,
-            null
-          );
-          if (normalizedCachedEmployeeId) {
-            setEmployeeId(prev => (prev && prev.trim().length > 0 ? prev : normalizedCachedEmployeeId));
-          }
-        }
-        if (parsed.agent) {
-          const normalized = normalizeAgentForRemoteChat(parsed.agent);
-          if (normalized) {
-            setAgent(prev => prev ?? normalized);
-          }
-        }
-        if (parsed.config) {
-          setPersistedSnapshotConfig(prev => prev ?? parsed.config);
-        }
-        if (
-          parsed.initialSessionSnapshot &&
-          !isPlaceholderConversationSnapshot(parsed.initialSessionSnapshot)
-        ) {
-          setInitialSessionSnapshot(prev =>
-            isPlaceholderConversationSnapshot(prev)
-              ? parsed.initialSessionSnapshot
-              : (prev ?? parsed.initialSessionSnapshot)
-          );
-        }
-        if (!requestedSessionId && cachedSessionId) {
-          explicitSessionIdsRef.current.add(cachedSessionId);
-          setSessionIdParam(prev => (prev && prev.trim().length > 0 ? prev : cachedSessionId));
-        }
-        if (
-          !isRemoteAccessPagePath(window.location.pathname) &&
-          !hasExplicitModeParamRef.current &&
-          parsed.chatMode === 'voice'
-        ) {
-          setChatModeParam('voice');
-        }
-        restored = true;
-        break;
-      } catch (cacheError) {
-        console.warn('[RemoteChatPage] Failed to restore cached chat state:', cacheError);
-      }
-    }
-
-    cacheHydratedRef.current = true;
-    if (restored) {
-      console.log('[RemoteChatPage] Restored cached chat state');
-    }
-  }, [cacheScope, initialSessionContext, initialSurface, remoteRouteEmployeeId, remoteRouteSessionId]);
-
-  useEffect(() => {
     applyUrlParams();
   }, [
     applyUrlParams,
     remoteRouteEmployeeId,
     remoteRouteSessionId,
     urlRewriteRevision,
-  ]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    if (
-      matchRemoteRoute(window.location.pathname).matched ||
-      isRemoteAccessPagePath(window.location.pathname)
-    ) {
-      return;
-    }
-    const cacheableInitialSessionSnapshot = isPlaceholderConversationSnapshot(
-      initialSessionSnapshot
-    )
-      ? null
-      : initialSessionSnapshot;
-
-    if (!agent && !persistedSnapshotConfig && !cacheableInitialSessionSnapshot) {
-      return;
-    }
-
-    const payload: RemoteChatCachedState = {
-      version: REMOTE_CHAT_CACHE_VERSION,
-      scope: cacheScope,
-      savedAt: Date.now(),
-      employeeId,
-      sessionId: sessionIdParam,
-      chatMode: chatModeParam,
-      agent,
-      config: sanitizeConfigForCache(persistedSnapshotConfig),
-      initialSessionSnapshot: sanitizeConversationForCache(cacheableInitialSessionSnapshot),
-    };
-
-    const keys = Array.from(
-      new Set([
-        buildRemoteChatCacheKey(cacheScope, employeeId, sessionIdParam),
-        buildRemoteChatCacheKey(cacheScope, employeeId, null),
-        buildRemoteChatCacheKey(cacheScope, null, sessionIdParam),
-        buildRemoteChatCacheKey(cacheScope, null, null),
-      ])
-    );
-
-    try {
-      const serialized = JSON.stringify(payload);
-      keys.forEach(key => window.localStorage.setItem(key, serialized));
-    } catch (cacheError) {
-      if (isStorageQuotaError(cacheError)) {
-        try {
-          clearRemoteChatCache(window.localStorage);
-          const fallbackPayload: RemoteChatCachedState = {
-            ...payload,
-            initialSessionSnapshot: payload.initialSessionSnapshot
-              ? {
-                  ...payload.initialSessionSnapshot,
-                  toolExecutions: [],
-                  bugs: undefined,
-                }
-              : null,
-          };
-          const fallbackSerialized = JSON.stringify(fallbackPayload);
-          keys.forEach(key => window.localStorage.setItem(key, fallbackSerialized));
-          return;
-        } catch (fallbackError) {
-          console.warn(
-            '[RemoteChatPage] Failed to persist cached chat state after clearing cache:',
-            fallbackError
-          );
-          return;
-        }
-      }
-      console.warn('[RemoteChatPage] Failed to persist cached chat state:', cacheError);
-    }
-  }, [
-    cacheScope,
-    employeeId,
-    sessionIdParam,
-    chatModeParam,
-    agent,
-    persistedSnapshotConfig,
-    initialSessionSnapshot,
   ]);
 
   const runSessionValidation = useCallback(
@@ -5955,8 +5541,7 @@ function ResolvedRemoteChatPage({
   ]);
 
   // Load agent info from API if not injected (fallback).
-  // Always hydrate at least once per agent ID so wakeWords and provider settings
-  // are fresh even when local cache restores a partial agent shape.
+  // Refresh wake words and provider settings once per agent ID.
   useEffect(() => {
     if (!isAuthenticated) {
       return;
@@ -6142,30 +5727,6 @@ function ResolvedRemoteChatPage({
     remoteRouteDeviceId,
   ]);
 
-  // Get live streams for the current session (subscribe directly to the store)
-  const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStream> | null>(() => {
-    if (!sessionIdParam) {
-      return null;
-    }
-    return useLiveStreamStore.getState().streams[sessionIdParam] ?? null;
-  });
-
-  useEffect(() => {
-    if (!sessionIdParam) {
-      setLiveStreamMap(null);
-      return;
-    }
-
-    setLiveStreamMap(useLiveStreamStore.getState().streams[sessionIdParam] ?? null);
-
-    const unsubscribe = useLiveStreamStore.subscribe(state => {
-      const next = state.streams[sessionIdParam] ?? null;
-      setLiveStreamMap(next);
-    });
-
-    return unsubscribe;
-  }, [sessionIdParam]);
-
   const handleLoginSuccess = (payload?: CompanyEmailLoginSuccessPayload) => {
     if (payload?.authenticated !== true) {
       if (payload?.authenticated === false && payload.authenticatedEmail) {
@@ -6180,100 +5741,51 @@ function ResolvedRemoteChatPage({
     setIsAuthenticated(true);
   };
 
-  const getLatestVisualFrameUrl = useCallback(
-    (targetSessionId: string | null | undefined): string | null => {
-      if (!targetSessionId || targetSessionId !== sessionIdParam) {
-        return null;
-      }
-      if (!liveStreamMap) {
-        return null;
-      }
-
-      const frames = Object.values(liveStreamMap)
-        .flatMap(stream => stream?.frames ?? [])
-        .filter(
-          (frame): frame is VisualFrame =>
-            Boolean(frame) &&
-            typeof frame === 'object' &&
-            (frame as { type?: string }).type === 'visual' &&
-            typeof (frame as { path?: string }).path === 'string'
-        );
-
-      if (frames.length === 0) {
-        return null;
-      }
-
-      frames.sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0));
-      const normalizedPath = buildSessionAssetUrl(frames[0].path);
-      if (!normalizedPath) {
-        return null;
-      }
-      const scopedPath = resolveScopedSecureMediaUrl(normalizedPath) ?? normalizedPath;
-      try {
-        return new URL(scopedPath, window.location.origin).toString();
-      } catch {
-        return scopedPath;
-      }
-    },
-    [liveStreamMap, sessionIdParam]
-  );
-
+  // Completion is a native side effect. Neither a screen frame nor an
+  // unrelated session update should cause the chat page to render.
+  const completed = useRef(new Map<string, string | null>());
   useEffect(() => {
     const bridge = (window as any).ReactNativeWebView;
-    if (!bridge || !activeSessions) {
-      return;
-    }
-
-    const previousStatuses = sessionStatusRef.current;
-    const previousThumbnails = sessionThumbnailRef.current;
-    const nextStatuses: Record<string, string | undefined> = {};
-    const nextThumbnails: Record<string, string | null | undefined> = {};
-
-    Object.entries(activeSessions).forEach(([sessionId, session]) => {
-      const currentStatus = session?.status;
-      const previousStatus = previousStatuses[sessionId];
-      nextStatuses[sessionId] = currentStatus;
-
-      if (currentStatus !== 'ended') {
+    if (!bridge) return;
+    const sent = completed.current;
+    const publish = (id: string) => {
+      const session = useSessionStreamingStore.getState().activeSessions[id];
+      if (session?.status !== 'ended') {
+        sent.delete(id);
         return;
       }
-
-      const thumbnailUrl = getLatestVisualFrameUrl(sessionId);
-      const previousThumbnailUrl = previousThumbnails[sessionId] ?? null;
-      nextThumbnails[sessionId] = thumbnailUrl;
-      const hasNewThumbnail =
-        typeof thumbnailUrl === 'string' &&
-        thumbnailUrl.trim().length > 0 &&
-        thumbnailUrl !== previousThumbnailUrl;
-
-      if (previousStatus === 'ended' && !hasNewThumbnail) {
-        return;
-      }
-
-      const message = {
-        type: 'publicChatSessionStatus',
-        payload: {
-          sessionId,
-          status: 'completed',
-          employeeId: session?.employeeId ?? null,
-          deviceId: session?.deviceId ?? null,
-          agentName: session?.agentName ?? null,
-          title: session?.title ?? null,
-          completedAt: new Date().toISOString(),
-          thumbnailUrl,
-        },
-      };
-
+      if (id !== sessionIdParam && sent.has(id)) return;
+      const thumbnailUrl = id === sessionIdParam ? latestSessionThumbnail(id) : null;
+      if (sent.has(id) && (!thumbnailUrl || sent.get(id) === thumbnailUrl)) return;
       try {
-        bridge.postMessage(JSON.stringify(message));
+        bridge.postMessage(JSON.stringify({
+          type: 'publicChatSessionStatus',
+          payload: {
+            sessionId: id, status: 'completed', employeeId: session.employeeId ?? null,
+            deviceId: session.deviceId ?? null, agentName: session.agentName ?? null,
+            title: session.title ?? null, completedAt: new Date().toISOString(), thumbnailUrl,
+          },
+        }));
+        sent.set(id, thumbnailUrl);
       } catch (error) {
         console.error('Failed to post session status message to ReactNative WebView bridge', error);
       }
+    };
+    const reconcile = () => {
+      const sessions = useSessionStreamingStore.getState().activeSessions;
+      for (const id of sent.keys()) if (sessions[id]?.status !== 'ended') sent.delete(id);
+      for (const id in sessions) if (sessions[id]?.status === 'ended' && !sent.has(id)) publish(id);
+    };
+    reconcile();
+    if (sessionIdParam && sent.has(sessionIdParam)) publish(sessionIdParam);
+    const stopSessions = useSessionStreamingStore.subscribe((state, previous) => {
+      if (state.activeSessions !== previous.activeSessions) reconcile();
     });
-
-    sessionStatusRef.current = nextStatuses;
-    sessionThumbnailRef.current = nextThumbnails;
-  }, [activeSessions, getLatestVisualFrameUrl]);
+    const stopFrames = useLiveStreamStore.subscribe((state, previous) => {
+      if (sessionIdParam && state.streams[sessionIdParam] !== previous.streams[sessionIdParam]) publish(sessionIdParam);
+    });
+    return () => { stopSessions(); stopFrames(); };
+  }, [sessionIdParam]);
 
   const hasInitialSessionData =
     (initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
@@ -6754,8 +6266,7 @@ function ResolvedRemoteChatPage({
                   <CompactChatHeader
                     chat={compactDockChat}
                     active={
-                      deriveSessionActivityState(activeSessions[compactDockChat.sessionId] ?? {})
-                        .isRunActive ||
+                      compactRunActive ||
                       compactDockChat.participants.some(participant => participant.isActive)
                     }
                     onNewRecipient={chooseRecipient ? expandMiniChat : undefined}

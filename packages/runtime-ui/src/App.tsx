@@ -35,7 +35,7 @@ import { SettingsLoginDialog } from './components/settings/SettingsLoginDialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { installEmployeeChatLinkInterceptor } from './components/employeeChatLinkNavigation';
 import { ToastContainer } from './components/ToastNotification';
-import { UpdateDialogContainer } from './components/UpdateDialog';
+import { retryTransientModuleLoad } from './config/stale-chunk-recovery';
 import { AgentConfigDialogHost } from './components/aglit/AgentConfigDialogHost';
 import { Dialog } from './components/Dialog';
 import { StartupPhaseStatus } from './components/StartupPhaseStatus';
@@ -86,7 +86,9 @@ import {
   buildWebChatDockAccountScopeKey,
   useWebChatDockStore,
 } from './stores/webChatDockStore';
-import './utils/debugHelpers';
+if (import.meta.env.DEV || import.meta.env.VITE_ENABLE_PERFORMANCE_MONITORING === 'true') {
+  void import('./utils/debugHelpers').catch(error => console.warn('Profiling tools unavailable', error));
+}
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 const TeamInvitationPage = lazy(() => import('./edition/InvitationRoute'));
 const ConsoleEmployeeOnboarding = lazy(() => import('./components/ConsoleEmployeeOnboarding').then(module => ({ default: module.ConsoleEmployeeOnboarding })));
@@ -94,6 +96,10 @@ import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAut
 import { type SetupStepKey } from './utils/setupChecks';
 
 // Load secondary pages only when the user opens them.
+const UpdateDialogContainer = lazy(() =>
+  retryTransientModuleLoad(() => import('./components/UpdateDialog'))
+    .then(module => ({ default: module.UpdateDialogContainer }))
+);
 const DesktopWebPage = lazy(() => import('./pages/DesktopWebPage').then(module => ({ default: module.DesktopWebPage })));
 const UniversalChatDock = lazy(() => import('./components/chat/multi-chat/UniversalChatDock').then(module => ({ default: module.UniversalChatDock })));
 const AgentModelsSettings = lazy(() => import('./components/settings/AgentModelSettingsPanel').then(module => ({ default: module.AgentModelsSettings })));
@@ -1973,13 +1979,15 @@ function AppShell({
       <ErrorToastContainer errors={errors} onRemoveError={removeError} />
 
       {/* Update Notification Container */}
-      {!remoteScoped ? (
-        <UpdateDialogContainer
-          notifications={updateNotifications}
-          onRemoveNotification={removeUpdateNotification}
-          onDownload={downloadUpdate}
-          onInstall={installUpdate}
-        />
+      {!remoteScoped && updateNotifications.some(notification => notification.type !== 'checking') ? (
+        <React.Suspense fallback={null}>
+          <UpdateDialogContainer
+            notifications={updateNotifications}
+            onRemoveNotification={removeUpdateNotification}
+            onDownload={downloadUpdate}
+            onInstall={installUpdate}
+          />
+        </React.Suspense>
       ) : null}
 
       {!remoteScoped && initialSetupChecked && modelSetupEmployeeId && (

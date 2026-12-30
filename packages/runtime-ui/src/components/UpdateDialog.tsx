@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 
 import { Dialog } from './Dialog';
-import { UpdateInfo, UpdateProgress } from './UpdateNotification';
+import type { UpdateInfo, UpdateProgress } from '../hooks/useAutoUpdater';
 
 interface UpdateDialogProps {
   isOpen: boolean;

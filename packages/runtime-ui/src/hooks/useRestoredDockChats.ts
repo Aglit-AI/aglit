@@ -229,10 +229,10 @@ export function useRestoredDockChatState(
         .map(index => miniChatIdentityKey(savedLayout[index]))
     );
     const initialOrder = new Map([...initialPages].map((key, index) => [key, index]));
-    const prioritized = [...missing].sort((a, b) =>
-      (initialOrder.get(miniChatIdentityKey(a)) ?? Number.MAX_SAFE_INTEGER) -
-      (initialOrder.get(miniChatIdentityKey(b)) ?? Number.MAX_SAFE_INTEGER)
-    );
+    const priority = (chat: MiniChatDescriptor) =>
+      (initialOrder.get(miniChatIdentityKey(chat)) ?? savedLayout.length) +
+      (chat.minimized ? savedLayout.length + 1 : 0);
+    const prioritized = [...missing].sort((a, b) => priority(a) - priority(b));
     void (async () => {
       const restoreChat = (chat: MiniChatDescriptor) => {
         // One read per chat identity, with a bounded number of restores in flight.
@@ -240,12 +240,11 @@ export function useRestoredDockChatState(
         return (async () => {
           if (!currentRequest()) return;
           const key = miniChatIdentityKey(chat);
-          // Ask for the newest compact page in the same authorized request,
-          // including minimized saved chats. Rechecks of already-open scopes
-          // do not replace an active transcript with a new initial page.
+          // Verify every saved identity, but only transfer history for expanded
+          // cards near the viewport. Other cards fetch it on reveal.
           const initialPage = initialPages.has(key);
-          let includeFirstPage = !keys.has(key) && (initialPage || chat.openReason === 'restored');
-          const cacheIdentity = initialPage && includeFirstPage && chat.deviceId && accountScopeKey.startsWith('email:')
+          let includeFirstPage = !keys.has(key) && initialPage && !chat.minimized;
+          const cacheIdentity = includeFirstPage && chat.deviceId && accountScopeKey.startsWith('email:')
             ? { account: accountScopeKey, deviceId: chat.deviceId, employeeId: chat.employeeId, sessionId: chat.sessionId }
             : null;
           let silentReconnect = false;

@@ -1,10 +1,7 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { AlertTriangle, Bot, CircleDot, Clock3, Loader2, PauseCircle, Play, Settings2 } from 'lucide-react';
 
-import {
-  type RecentConversationContext,
-  RecentConversationsPanel,
-} from '../RecentConversationsPanel';
+import type { RecentConversationContext } from '../RecentConversationsPanel';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { VirtualList } from '../shared/VirtualList';
 import { ExpandableText } from '../shared/ExpandableText';
@@ -27,7 +24,7 @@ type TaskListPanelProps = {
   onRunTask?: (summary: P1ChatConversationSummary) => void;
   runningTaskId?: string | null;
   focusedTaskId?: string | null;
-  summaries?: P1ChatConversationSummary[];
+  summaries: P1ChatConversationSummary[];
   issuePrefix?: string;
   issueKeyBySummaryId?: Map<string, string>;
   parentTaskLabels?: Map<string, ParentTaskLabel>;
@@ -184,19 +181,6 @@ export function TaskListPanel({
   compactRows = false,
   loading = false,
 }: TaskListPanelProps) {
-  if (!summaries) {
-    return (
-      <div className="h-full min-h-0 bg-white text-neutral-950">
-        <RecentConversationsPanel
-          title="Tasks"
-          emptyStateMessage="No recent tasks or chats"
-          includeTaskConversations={true}
-          onConversationClick={onTaskClick}
-          isConversationHighlighted={summary => isTaskSummaryFocused(summary, focusedTaskId)}
-        />
-      </div>
-    );
-  }
   const fallbackIssueKeyBySummaryId = buildTaskIssueKeyMap(summaries, issuePrefix);
   const issueKeyBySummaryId = providedIssueKeyBySummaryId ?? fallbackIssueKeyBySummaryId;
 

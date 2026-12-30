@@ -4,7 +4,7 @@
  * Store-backed state for TextChatTimeline with minimal local UI state.
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 
@@ -24,18 +24,9 @@ export function useTextChatTimelineController(
 ): TextChatTimelineControllerState {
   const { sessionId, isStreamingOverride } = options;
 
-  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
-
-  const isStreaming = useMemo(() => {
-    if (isStreamingOverride !== undefined) {
-      return isStreamingOverride;
-    }
-    if (!sessionId) {
-      return false;
-    }
-    const session = activeSessions[sessionId];
-    return session?.isStreaming ?? false;
-  }, [activeSessions, isStreamingOverride, sessionId]);
+  const isStreaming = useSessionStreamingStore(state =>
+    isStreamingOverride ?? (sessionId ? state.activeSessions[sessionId]?.isStreaming ?? false : false)
+  );
 
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
 

@@ -2623,6 +2623,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     enabled: shouldLoadTasks,
     live: true,
     paginate: true,
+    fillBoard: tasksView === 'board',
     employeeId: isRemoteScopedPage ? taskEmployeeId : null,
     deviceId: taskDeviceId,
     scopes: taskEmployeeScopes,
@@ -3381,14 +3382,8 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     (): TaskStatusBucket[] => taskColumns ?? TASK_FILTER_COLUMN_OPTIONS.map(option => option.id),
     [taskColumns]
   );
-  // Pages arrive newest first; once loaded work reaches back past the range start, stop paging.
-  const oldestLoadedTaskMs = React.useMemo(
-    () => visibleTaskSummaries.reduce(
-      (oldest, summary) => Math.min(oldest, getSummaryActivityMs(summary) || oldest),
-      Number.POSITIVE_INFINITY),
-    [visibleTaskSummaries]
-  );
-  const rangeNeedsOlderTasks = tasksView === 'timeline' || oldestLoadedTaskMs >= taskRangeStartMs;
+  // Activity is not monotonic across computers or prioritized drafts.
+  // Each device's continuation determines whether more matches are possible.
   const statusFilteredTaskSummaries = React.useMemo(() => {
     const sourceSummaries = filteredTaskSummaries;
     return [...sourceSummaries].sort(
@@ -3412,7 +3407,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     const root = tasksView === 'list' ? taskListScrollRef.current : null;
     const end = tasksView === 'list' ? taskListEndRef.current : null;
     if (!active || currentView !== 'tasks' || !root || !end ||
-        !hasNextPage || isFetching || isFetchingNextPage || nextPageError || !rangeNeedsOlderTasks ||
+        !hasNextPage || isFetching || isFetchingNextPage || nextPageError ||
         typeof IntersectionObserver === 'undefined') return;
 
     const observer = new IntersectionObserver(entries => {
@@ -3422,21 +3417,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     }, { root, rootMargin: '0px 0px 320px 0px' });
     observer.observe(end);
     return () => observer.disconnect();
-  }, [active, currentView, tasksView, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, nextPageError,
-    rangeNeedsOlderTasks]);
-  const [taskLookAheadCount, setTaskLookAheadCount] = React.useState(0);
-  const shouldLookAheadForTasks =
-    statusFilteredTaskSummaries.length === 0 &&
-    hasNextPage &&
-    !nextPageError &&
-    rangeNeedsOlderTasks &&
-    taskLookAheadCount < 3;
-  React.useEffect(() => {
-    if (currentView === 'tasks' && shouldLookAheadForTasks && !isFetching && !isFetchingNextPage) {
-      setTaskLookAheadCount(count => count + 1);
-      void fetchNextPage();
-    }
-  }, [currentView, fetchNextPage, isFetching, isFetchingNextPage, shouldLookAheadForTasks]);
+  }, [active, currentView, tasksView, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, nextPageError]);
   const selectedWeekStart = shiftCalendarWeek(currentWeekStart, calendarWeekOffset);
   // Calendar: keep loading older pages until the loaded tasks reach back past the shown week.
   const oldestLoadedActivityMs = statusFilteredTaskSummaries.length
@@ -3766,9 +3747,17 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                 Loading tasks…
               </p>
             ) : tasksView === 'list' && !tasksLoading && tasksQuery.hasNextPage && statusFilteredTaskSummaries.length === 0 ? (
-              <p role="status" className="px-4 py-8 text-center text-sm text-neutral-500">
-                {shouldLookAheadForTasks ? 'Looking for matching tasks…' : 'No tasks on this page match the selected filters.'}
-              </p>
+              <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm">
+                <p role="status" className="text-[var(--aglit-color-secondary)]">
+                  {isFetching || isFetchingNextPage ? 'Looking for matching tasks…' : 'No matches in the tasks loaded so far.'}
+                </p>
+                {!nextPageError && (
+                  <button type="button" disabled={isFetching || isFetchingNextPage} onClick={() => void fetchNextPage()}
+                    className="min-h-11 rounded-xl border border-[var(--aglit-line-soft)] px-4 font-medium hover:bg-[var(--aglit-color-raised)] disabled:opacity-50">
+                    Load more tasks
+                  </button>
+                )}
+              </div>
             ) : tasksView === 'board' ? (
               <div ref={taskBoardScrollRef} className="h-full overflow-y-auto" aria-label="Task board">
                 <TaskBoardPanel

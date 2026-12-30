@@ -241,10 +241,6 @@ function readLegacyStarSource(viewerEmail: string): Promise<Choice[]> {
   return promise;
 }
 
-export function readLegacyStarChoices(viewerEmail: string): Promise<Choice[]> {
-  return readLegacyStarSource(viewerEmail).catch(() => readStarSnapshot(legacySnapshots, viewerEmail) ?? []);
-}
-
 function cachedRemoteStarChoices(accountKey: string, targets: DeviceScope[], viewerEmail: string, chatId?: string) {
   const targetKeys = new Set(targets.filter(target => !deniedTargetReads.has(targetReadKey(accountKey, target))).map(deviceScopeKey));
   const legacy = readStarSnapshot(legacySnapshots, viewerEmail, true);
