@@ -2085,6 +2085,7 @@ html.aglit-mobile-webview-embed
   box-shadow: none !important;
   --aglit-new-chat-panel-width: 380px;
   --aglit-new-chat-panel-gap: 0px;
+  --aglit-chat-clearance: 3rem;
 }
 
 /* Rounded white chat panels must not reveal the computer's black backing. */
@@ -2284,11 +2285,16 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage {
  * chats along its bottom. The player measures the padded content box, so the
  * frame shrinks to fit instead of being cropped.
  */
+html[data-aglit-mobile-layout='false']:has(.aglit-web-chat-dock-row > .aglit-web-mini-chat-minimized)
+  .aglit-new-chat-desktop-frame:not(.is-stream-fullscreen) .aglit-project-preview {
+  padding-bottom: var(--aglit-chat-clearance);
+}
+
 html[data-aglit-mobile-layout='false'] .aglit-new-chat-stream-stage
   [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']:not([data-aglit-stream-fullscreen='true'])
   [data-testid='webrtc-live-stream-surface-viewport'] {
   padding-top: 3rem !important;
-  padding-bottom: 3rem !important;
+  padding-bottom: var(--aglit-chat-clearance) !important;
 }
 /*
  * With room around it the frame floats on its ambient backdrop: soft corners and a
@@ -2801,13 +2807,12 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-desktop-frame.is-stream-f
 }
 
 .aglit-new-chat-main-shell-padded {
-  --aglit-shell-bottom: max(0.25rem, env(safe-area-inset-bottom));
-  padding-bottom: var(--aglit-shell-bottom);
+  padding-bottom: max(0.25rem, env(safe-area-inset-bottom));
 }
 
 @media (min-width: 640px) {
   .aglit-new-chat-main-shell-padded {
-    --aglit-shell-bottom: max(0.875rem, env(safe-area-inset-bottom));
+    padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
   }
 }
 
@@ -2861,13 +2866,6 @@ html[data-aglit-mobile-layout='false'] .aglit-new-chat-composer-dock {
 
 html[data-aglit-mobile-layout='false'] .aglit-new-chat-connection-feedback {
   bottom: 9rem;
-}
-
-/* The minimized card is h-11 at 90% zoom, above the dock's pb-4.
-   Count the shell's existing space once, including any safe area. */
-html[data-aglit-mobile-layout='false']:has(.aglit-web-chat-dock-row > .aglit-web-mini-chat-minimized)
-  .aglit-new-chat-desktop-frame:not(.is-stream-fullscreen) .aglit-project-preview {
-  padding-bottom: max(0px, calc(3.5rem - var(--aglit-shell-bottom, 0px)));
 }
 
 /* Lift the composer only when a mini chat occupies the lower row. */
