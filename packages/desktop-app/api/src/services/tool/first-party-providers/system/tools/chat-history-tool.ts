@@ -1030,6 +1030,7 @@ export class ChatHistoryTool extends BaseTool {
         conversation: {
           ...normalized,
           executionStatus,
+          hasPendingApproval: activeEntry?.hasPendingApproval ?? false,
           ...(blockingReason ? { blockingReason } : {}),
           sessionContext: { ...normalized.sessionContext, ...(usage ? { usage } : {}), executionStatus,
             ...(args.include_todos && !messageOffset && !args.message_cursor

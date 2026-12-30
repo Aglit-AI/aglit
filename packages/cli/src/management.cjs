@@ -283,20 +283,32 @@ async function callInstalledTool(request, employee, reason, name, args, risk = 1
 // A run reported "interrupted" still owns its turn but has no live provider: update
 // recovery or the task runtime relaunches it. Treat it as final only if it stays that way.
 const INTERRUPTED_GRACE_MS = 120_000, INTERRUPTED_RECHECK_MS = 5_000;
+// Recent-chat scans are expensive on busy employees. Only local legacy
+// runtimes that omit the selected chat's execution state need a listing.
+async function chatState(conversation, employeeId, readLocal, signal) {
+  const executionStatus = [conversation.executionStatus,conversation.sessionContext?.executionStatus]
+    .find(status => status && status !== 'unknown');
+  if (executionStatus) return {executionStatus};
+  let summary;
+  if (readLocal && !signal?.aborted) {
+    try {
+      const {summaries} = await readLocal({action:'list',employee_id:employeeId,limit:100});
+      summary = summaries?.find(row => row.id === conversation.id);
+    } catch (error) { if (!signal?.aborted) throw error; }
+  }
+  return {executionStatus:summary?.executionStatus ?? 'unknown',summary};
+}
+
 async function waitForChat(configPath, request, employeeId, sessionId, timeout) {
   const signal = AbortSignal.timeout(timeout * 1000);
   const call = args => callInstalledTool(input => request({...input,signal}),employeeId,'Read chat execution status','p1_chat',args);
   let executionStatus, interruptedSince = null;
   const result = outcome => ({sessionId,employeeId,executionStatus:executionStatus ?? 'unknown',outcome});
   async function readStatus() {
-    const {summaries} = await call({action:'list',employee_id:employeeId,limit:100});
-    executionStatus = summaries?.find(row => row.id === sessionId)?.executionStatus;
-    if (!executionStatus) {
-      const {conversation} = await call({action:'get',employee_id:employeeId,session_id:sessionId,
-        include_messages:false,include_tool_executions:false});
-      if (conversation?.id !== sessionId) throw Error('The runtime did not return the selected chat.');
-      executionStatus = conversation.executionStatus ?? conversation.sessionContext?.executionStatus;
-    }
+    const {conversation} = await call({action:'get',employee_id:employeeId,session_id:sessionId,
+      include_messages:false,include_tool_executions:false});
+    if (conversation?.id !== sessionId) throw Error('The runtime did not return the selected chat.');
+    ({executionStatus} = await chatState(conversation,employeeId,call));
     if (executionStatus === 'interrupted') {
       interruptedSince ??= Date.now();
       return Date.now() - interruptedSince >= INTERRUPTED_GRACE_MS ? result('blocked_or_failed') : undefined;
@@ -775,9 +787,12 @@ async function managementCommand(configPath, control, command, argument, values,
         include_messages:false,include_tool_executions:false});
       if (conversation?.id !== argument) throw Error('This computer does not have that chat.');
       await call('p1_system',{action:'stop_session',sessionId:argument});
-      const {summaries} = await call('p1_chat',{action:'list',employee_id:employee,limit:100});
-      return {success:true,employeeId:employee,sessionId:argument,
-        executionStatus:summaries?.find(row => row.id === argument)?.executionStatus ?? null};
+      const read = args => call('p1_chat',args);
+      const {conversation:stopped} = await read({action:'get',employee_id:employee,session_id:argument,
+        include_messages:false,include_tool_executions:false});
+      if (stopped?.id !== argument) throw Error('The runtime did not return the selected chat.');
+      const {executionStatus} = await chatState(stopped,employee,read);
+      return {success:true,employeeId:employee,sessionId:argument,executionStatus};
     }
     if (command === 'chats-view') {
       const {conversation} = await call('p1_chat',{action:'get',employee_id:employee,session_id:values.chat,
@@ -786,11 +801,9 @@ async function managementCommand(configPath, control, command, argument, values,
         throw Error('The runtime did not return the selected chat.');
       const context = conversation.sessionContext ?? {};
       const settings = context.providerSettings ?? {};
-      const {summaries} = await call('p1_chat',{action:'list',employee_id:employee,limit:100});
-      const summary = summaries?.find(row => row.id === values.chat);
-      const executionStatus = summary?.executionStatus ?? conversation.executionStatus ?? context.executionStatus ?? null;
+      const {executionStatus,summary} = await chatState(conversation,employee,args => call('p1_chat',args));
       const blocked = executionStatus === 'blocked' || executionStatus === 'paused' ||
-        summary?.hasPendingApproval === true || conversation.pausedAction?.status === 'pending' ||
+        conversation.hasPendingApproval === true || summary?.hasPendingApproval === true || conversation.pausedAction?.status === 'pending' ||
         conversation.metadata?.hasPendingApproval === true;
       return {employeeId:employee,sessionId:values.chat,title:conversation.title ?? null,
         status:blocked ? 'blocked' : ['running','queued','starting','resuming'].includes(executionStatus) ? 'running' : 'idle',
@@ -874,22 +887,25 @@ async function managementCommand(configPath, control, command, argument, values,
       }
       if (!detail) throw Error('Selected chat history could not be verified before the read deadline.');
       const context = detail?.sessionContext ?? {};
-      let summary;
-      if (!remoteGet && !signal.aborted && !values.check) {
-        try {
-          const listing = await read({action:'list',employee_id:employee,limit:100});
-          summary = listing.summaries?.find(row => row.id === argument);
-        } catch (error) { if (!signal.aborted) throw error; }
+      // Compact history can be a persisted snapshot, including when a large
+      // response forced pagination. Confirm terminal state with live metadata.
+      let state = detail;
+      if (compact && !remoteGet && !signal.aborted &&
+          !['running','queued','resuming','starting'].includes(detail.executionStatus ?? context.executionStatus)) {
+        const {conversation} = await read({action:'get',employee_id:employee,session_id:argument,
+          include_messages:false,include_tool_executions:false,include_full_tool_data:false});
+        if (conversation?.id !== argument) throw Error('The runtime did not return the selected chat.');
+        state = conversation;
       }
+      const {executionStatus,summary} = await chatState(state,employee,remoteGet ? undefined : read,signal);
       // A chat paused on an approval or a question looks stalled from outside; name
       // the waiting item so a supervisor can answer it with `aglit approvals`.
-      const paused = detail?.pausedAction;
+      const paused = state.pausedAction ?? detail.pausedAction;
       const waiting = paused && paused.status === 'pending' && typeof paused.id === 'string' ? {approvalId:paused.id,
         kind:paused.type === 'manual' ? 'question' : 'approval',tool:paused.tool?.name ?? null,
         question:String(paused.tool?.arguments?.x_aglit_ai_approval_request || paused.message || '').slice(0,2000) || null,
         since:paused.createdAt ?? null} : null;
-      const executionStatus = summary?.executionStatus ?? detail?.executionStatus ?? context.executionStatus ?? 'unknown';
-      const failedTurnReason = (summary?.sessionContext ?? context).providerTurnError;
+      const failedTurnReason = (summary?.sessionContext ?? state.sessionContext ?? context).providerTurnError;
       const result = {employeeId:target,sessionId:argument,title:detail?.title,
         executionStatus,
         ...(context.usage ? {usage:context.usage} : {}),

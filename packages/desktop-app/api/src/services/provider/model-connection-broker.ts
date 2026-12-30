@@ -222,6 +222,10 @@ export async function prepareUserModelConnectionBroker(storage: FileStorageManag
   try { await preparation; }
   finally { if (state.__aglitUserModelBrokerPreparationV1 === preparation) delete state.__aglitUserModelBrokerPreparationV1; }
 }
+// HTTP dispatch and the Responses WebSocket probe use the same pool routing
+// prefix. A missed probe reaches the voice handler and triggers Codex retries.
+const poolChatPrefix = /^\/pool-chats\/(aglit-chat-v1-[a-f0-9]{64})(?=\/(?:connections\/[^/]+\/)?v1\/(?:models|responses)$)/;
+
 async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) {
   const owner = await currentModelOwner(storage);
   if (state.__aglitUserModelBrokerV1?.ownerId === owner.ownerId && state.__aglitUserModelBrokerV1.sessionId === owner.sessionId) return;
@@ -267,7 +271,7 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
       const url = new URL(req.url ?? '/','http://127.0.0.1');
       // Routing hint only. The connection service applies this after pool
       // admission, never to a direct account or a remote serving request.
-      const prefix = /^\/pool-chats\/(aglit-chat-v1-[a-f0-9]{64})(?=\/(?:connections\/[^/]+\/)?v1\/(?:models|responses)$)/.exec(url.pathname);
+      const prefix = poolChatPrefix.exec(url.pathname);
       if (prefix) url.pathname = url.pathname.slice(prefix[0].length);
       const headerKey = req.headers['x-aglit-pool-chat'];
       if (prefix && headerKey !== undefined && prefix[1] !== headerKey) throw Error('Conflicting pool chat');
@@ -438,7 +442,8 @@ async function prepareUserModelConnectionBrokerNow(storage: FileStorageManager) 
   server.on('upgrade', (req, socket, head) => {
     // Codex's OpenAI provider probes Responses WebSocket before using HTTP.
     // Return its explicit fallback status; native voice upgrades keep their own path.
-    if (req.method === 'GET' && /^\/(?:connections\/[A-Za-z0-9._:%-]+\/)?v1\/responses$/.test(req.url ?? '') && authenticated(req)) {
+    const route = (req.url ?? '').replace(poolChatPrefix, '');
+    if (req.method === 'GET' && /^\/(?:connections\/[A-Za-z0-9._:%-]+\/)?v1\/responses$/.test(route) && authenticated(req)) {
       socket.on('error', () => {});
       socket.end('HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
