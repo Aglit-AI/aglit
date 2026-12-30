@@ -7763,6 +7763,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         <ProjectSurfacePane
           key={projectSurface.url}
           surface={projectSurface}
+          controlSession={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? undefined}
           view={streamPaneView}
           onViewChange={setStreamPaneView}
           onBack={

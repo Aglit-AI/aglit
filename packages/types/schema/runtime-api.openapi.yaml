@@ -416,6 +416,21 @@ components:
       properties:
         method: { type: string, enum: [GET, HEAD] }
         path: { type: string, minLength: 1, maxLength: 8192 }
+        control:
+          type: object
+          additionalProperties: false
+          required: [session, token]
+          properties:
+            session: { type: string, maxLength: 180 }
+            token: { type: string, format: uuid }
+            stop: { type: boolean }
+            reply:
+              type: object
+              additionalProperties: false
+              required: [id, answer]
+              properties:
+                id: { type: string, format: uuid }
+                answer: { type: string, maxLength: 32000 }
         headers:
           type: object
           maxProperties: 20

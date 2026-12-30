@@ -1,5 +1,7 @@
 import { readAgentChatPolicy } from '../../../task/agent-chat-policy';
 import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
+import { requestProjectControl } from '../../../provider/project-page-control';
+import { readProjectSurface } from '../../../provider/project-surface';
 import { projectPreferences } from '../../../provider/project-preferences';
 import { projectPreferencePrincipal } from '../../../provider/project-preference-resolution';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
@@ -522,6 +524,23 @@ export class SystemToolsProvider {
               const result=await accountServerController(container.resolve<FileStorageManager>('StorageManager')).run({ action: args.action, ...(args.server_url !== undefined ? {server_url: args.server_url} : {}), ...(args.provider_id !== undefined ? {provider_id: args.provider_id} : {}) });
               return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
             }catch(error){return this.createErrorResult(error instanceof Error?error.message:'Account server unavailable',{action:args.action});}
+          }
+          case 'project_page': {
+            try {
+              if (!context?.employeeId || !context.sessionId) throw Error('A live chat is required');
+              const { employeeId, sessionId } = context;
+              const storage = container.resolve<FileStorageManager>('StorageManager');
+              const config = readSessionConfig(resolveSessionPath(storage, { employeeId, sessionId, ensureDirectory: false }));
+              const directory = config && (config.workingDirectorySource === 'user' || config.syncedProject || config.reassignedProject)
+                ? config.workingDirectory || config.project : undefined;
+              const local = typeof directory === 'string' && (await readProjectSurface(directory))?.local;
+              if (!local || local.employeeId !== employeeId) throw Error('Open this chat on the source computer of a localhost project.');
+              const answer = await requestProjectControl(employeeId, sessionId, local.id, args);
+              const result = { action, answer };
+              return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };
+            } catch (error) {
+              return this.createErrorResult(error instanceof Error ? error.message : 'Project unavailable', { action });
+            }
           }
           case 'review_dev_swarm':
           case 'read_project_wiki':
