@@ -1,4 +1,3 @@
-import { authenticateAccountFolderExchange } from './account-folder-sync-auth';
 import { authenticateNativePipelineChannel } from './native-pipeline-channel-auth';
 import { authenticateTeamEnrollmentBroadcast } from './team-enrollment-broadcast-auth';
 import { desktopTeamExtension } from '../edition';
@@ -23,7 +22,10 @@ export async function authenticateManagedDeviceChannel(
   if (getAuthenticatedRemoteChannel(req)?.kind === 'managed-device') return true;
   // Aglit Account Pool: a Worker-signed team-v1 dispatch, served and answered in full here.
   if (await desktopTeamExtension()?.serveTeamModelPoolDispatch(req, res)) return true;
-  if (await authenticateAccountFolderExchange(req, res)) return true;
+  if (/^\/remote-access\/api\/folder-sync\/groups\/[^/]+\/exchange\/?$/i.test((req.originalUrl || req.url).split('?')[0])) {
+    res.status(410).json({ error: 'file_replication_retired' });
+    return true;
+  }
   if (await authenticateTeamEnrollmentBroadcast(req, res)) return true;
   if (!(await authenticateNativePipelineChannel(req, res))) return false;
   if (!closed(res) && !getAuthenticatedRemoteChannel(req))

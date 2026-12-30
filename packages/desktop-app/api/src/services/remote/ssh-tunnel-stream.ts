@@ -62,6 +62,7 @@ type Entry = {
   rawProjectStream?: true;
   /** Holds the share's loopback port from open until its process starts on claim. */
   projectPort?: net.Server;
+  closeOffer?: () => void;
   pendingSshd?: { peer: net.Socket; config: string };
   windowsExec?: { username: string; publicKey: string; key: string };
   pendingWindowsSshd?: string;
@@ -198,6 +199,11 @@ export class SshTunnelStreams {
         void this.close(id, binding, 'idle');
         return;
       }
+      // A stalled authorization promise must not extend an existing grant forever.
+      if (Date.now() - entry.authorizedAt >= UNANSWERED_AUTHORIZATION_MS) {
+        void this.close(id, binding, 'authorization');
+        return;
+      }
       if (!entry.checking) { entry.checking = true; void entry.assertCurrent().then(() => { entry.authorizedAt = Date.now(); }, error => {
         const reason = error instanceof Error ? error.message : 'unknown error';
         const unansweredSeconds = Math.round((Date.now() - entry.authorizedAt) / 1000);
@@ -279,10 +285,25 @@ export class SshTunnelStreams {
 
   /** One authenticated WebSocket consumes the prepared OpenSSH socket. No new
    * network listener or destination is selected by the caller. */
+  async offer(id: string) {
+    const entry = this.entries.get(id);
+    if (!entry || entry.closed || entry.claimed) throw Error('SSH stream unavailable');
+    const { offerPeerStream } = await import('./peer-stream-listener');
+    const offer = await offerPeerStream(id);
+    if (!offer) return;
+    if (this.entries.get(id) !== entry || entry.closed || entry.claimed) {
+      offer.close();
+      throw Error('SSH stream expired');
+    }
+    entry.closeOffer = offer.close;
+    return offer.route;
+  }
+
   async claim(binding: string, id: string) {
     const entry = this.entries.get(id);
     if (!entry || entry.binding !== binding || entry.claimed || entry.closed) throw Error('SSH stream unavailable');
     entry.claimed = true;
+    entry.closeOffer?.();
     entry.touched = Date.now();
     try {
       await entry.assertCurrent();
@@ -338,7 +359,7 @@ export class SshTunnelStreams {
     if (entry.project) console.warn('[SshTunnel] closing project stream', { tunnelId: id, projectId: entry.project.groupId,
       cause, claimed: Boolean(entry.claimed), pid: process.pid, idleSeconds: Math.round((Date.now() - entry.touched) / 1000) });
     const pending = (async () => {
-      clearInterval(entry.timer); entry.projectPort?.close(); entry.socket?.destroy(); entry.pendingSshd?.peer.destroy();
+      clearInterval(entry.timer); entry.closeOffer?.(); entry.projectPort?.close(); entry.socket?.destroy(); entry.pendingSshd?.peer.destroy();
       await Promise.all([stopSshProcess(entry.child), entry.project?.close()]);
       if (entry.directory) await fs.rm(entry.directory, { recursive: true, force: true, maxRetries: windows ? 3 : 0 });
       console.info('[SshTunnel] closed', id);

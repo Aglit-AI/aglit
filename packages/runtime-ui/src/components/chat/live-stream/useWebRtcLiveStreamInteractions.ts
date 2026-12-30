@@ -1,6 +1,7 @@
+import { requestPeerData } from './directDesktopData';
 import { useToast } from '../../../hooks/useToast';
 import { hasOpenEscapeLayer } from '../../../hooks/useEscapeToClose';
-import { WEBRTC_NORMALIZED_WINDOW_UNITS, type DeviceControlEvent, type RegisteredDeviceInputWarning, type WebRtcInputCoordinateSystem, type WebRtcInputTarget } from '@aglit-ai/types/device-control';
+import { WEBRTC_NORMALIZED_WINDOW_UNITS, type DeviceControlEvent, type RegisteredDeviceInputWarning, type WebRtcInputCoordinateSystem } from '@aglit-ai/types/device-control';
 import { mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
 /* eslint-disable max-lines */
@@ -13,14 +14,10 @@ import type {
 } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { RuntimeApiEndpoint, type VisualFrame } from '@aglit-ai/types';
+import { type VisualFrame } from '@aglit-ai/types';
 
-import { runtimeAPI } from '../../../api/runtime-api';
-import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { type LiveStreamInteractionMode } from './live-stream-props';
-import { getWebRtcErrorMessage, isTransientWebRtcFailure } from './webRtcLiveStreamShared';
-import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import { getVisualStreamType, supportsDeviceControlInput, useVisualStreamInteraction } from './useVisualStreamInteraction';
 import {
   type MediaContentRect,
@@ -56,11 +53,10 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   webrtcSessionId?: string | null;
   streamType: ReturnType<typeof getVisualStreamType>;
   remotePlatform?: string | null;
-  webRtcInputReliableChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
+  webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   lastViewerInputAtRef?: React.MutableRefObject<number>;
-  webRtcInputVolatileChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
+  webRtcInputVolatileChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcInputReady?: boolean;
-  recoverInputBindingRef?: React.RefObject<((rejectedSessionId: string) => boolean) | null>;
   webRtcVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
 };
 
@@ -76,9 +72,7 @@ export type LocalCursorOverlayState = {
   videoCursorFree?: boolean;
 };
 
-// Cloudflare Realtime exposes one ordered input DataChannel for both volatile pointer samples and
-// reliable clicks/keys. Cap pointer delivery to the display cadence so motion cannot queue ahead
-// of typing while retaining the latest sample each frame.
+// Coalesce pointer motion once per display frame.
 const POINTER_MOVE_THROTTLE_MS = 16;
 const TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX = 12;
 const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
@@ -99,8 +93,8 @@ const KEYBOARD_TYPE_BATCH_MAX_CHARS = 256;
 const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
-const FILE_DROP_CHUNK_BYTES = 1024 * 1024;
-const FILE_DROP_LEGACY_MAX_BYTES = 48 * 1024;
+const FILE_DROP_CHUNK_BYTES = 32 * 1024;
+const FILE_DROP_LEGACY_MAX_BYTES = FILE_DROP_CHUNK_BYTES;
 const FILE_DROP_MAX_BYTES = 16 * 1024 * 1024;
 // Motion shares the ordered reliable channel with clicks. A 64 KiB motion backlog
 // can replay seconds of obsolete cursor positions before a click reaches the host.
@@ -466,7 +460,6 @@ export const useWebRtcLiveStreamInteractions = ({
   lastViewerInputAtRef,
   webRtcInputVolatileChannelRef,
   webRtcInputReady = true,
-  recoverInputBindingRef,
   webRtcVideoRef,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
   const { error: showInputError } = useToast();
@@ -504,8 +497,6 @@ export const useWebRtcLiveStreamInteractions = ({
       (!supportsDeviceControlInput(supportedInputs, 'mouseDown') ||
         !supportsDeviceControlInput(supportedInputs, 'mouseDrag') ||
         !supportsDeviceControlInput(supportedInputs, 'mouseUp')));
-  const preferFallbackInputTransport = !nativeMobileInput && (registeredNativeDevice || registeredAppDevice ||
-    detectMobileEmbed() || (Boolean(registeredDeviceId) && isCustomerHostGuestView()));
   const defaultMode: LiveStreamInteractionMode =
     !isPreview && hasInteractionContext ? 'interact' : 'replay';
   const mode: LiveStreamInteractionMode = defaultMode;
@@ -817,70 +808,10 @@ export const useWebRtcLiveStreamInteractions = ({
       currentFrame?.captureHeight ??
       (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
     enabled: isInteractive && hasInteractionContext,
-    // Prefer the peer DataChannel, but keep the authenticated, target-scoped HTTP
-    // lane available while a mobile WebView repairs its input channel. The fallback
-    // scheduler preserves reliable ordering and target identity, so Send must not
-    // silently no-op while decoded video remains usable during a reconnect.
-    requireDirectInputTransport: nativeMobileInput,
-    directInputFallback: async payload => {
-      if (!supportsInput(payload.type === 'fileDropChunkV1' ? 'fileDrop' : payload.type))
-        throw new Error('This device does not support that input event');
-      const resolvedEmployeeId = (employeeId ?? '').trim();
-      if (!sessionId || !resolvedEmployeeId) {
-        throw new Error('Remote desktop input fallback requires a chat session and agent');
-      }
-      if (lastViewerInputAtRef) lastViewerInputAtRef.current = Date.now();
-      const registeredInput = (registeredNativeDevice || registeredAppDevice) &&
-        ['click', 'drag', 'type', 'key'].includes(String(payload.type));
-      try {
-        await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
-          input: {
-            sessionId,
-            body: {
-              ...payload,
-              employeeId: resolvedEmployeeId,
-            },
-          },
-          query: {
-            employeeId: resolvedEmployeeId,
-            ...(deviceId ? { deviceId } : {}),
-            ...(registeredInput ? { inputAck: 'queued' } : {}),
-          },
-          transport: 'http',
-        });
-      } catch (error) {
-        if (registeredInput) {
-          const message = getWebRtcErrorMessage(error);
-          const rejectedSessionId = (payload.target as WebRtcInputTarget | undefined)?.webrtcSessionId;
-          const bindingRejected = (error as { status?: number } | null)?.status === 409 &&
-            message === 'WebRTC input target does not match the requested chat and stream session';
-          if (bindingRejected && rejectedSessionId && recoverInputBindingRef?.current?.(rejectedSessionId)) {
-            lastDeviceInputErrorAtRef.current = Date.now();
-            showInputError('Reconnecting device controls. Try a new input once the stream reconnects.');
-            throw error;
-          }
-          const needsApproval = /UI Automation was not authorized|WebDriverAgent startup is still in progress/i.test(message);
-          if (bindingRejected || needsApproval || isTransientWebRtcFailure(error)) {
-            notifyDeviceInputWarning(needsApproval ? 'iphone-approval-required' : 'unconfirmed');
-          } else if (Date.now() - lastDeviceInputErrorAtRef.current >= 4000) {
-            lastDeviceInputErrorAtRef.current = Date.now();
-            showInputError(registeredAppDevice
-              ? 'Device input failed. Check the registered app window and reconnect the stream.'
-              : 'Device input failed. Check the phone connection and control setup on its host.');
-          }
-        }
-        throw error;
-      }
-    },
-    preferFallbackInputTransport,
     directInputTransport: {
       isReady: transport => {
         if (transport === 'volatile') {
           const volatileChannel = webRtcInputVolatileChannelRef.current;
-          // Cloudflare Realtime exposes one ordered input DataChannel for the
-          // viewer. It is intentionally shared by reliable clicks/keys and
-          // coalesced pointer motion. Both traffic classes must share the same
-          // session lifecycle so media cannot silently outlive input.
           return volatileChannel?.readyState === 'open';
         }
         return webRtcInputReliableChannelRef.current?.readyState === 'open';
@@ -932,9 +863,10 @@ export const useWebRtcLiveStreamInteractions = ({
           return false;
         }
       },
-      subscribeReliableDeliveryFailures: handler =>
-        webRtcInputReliableChannelRef.current?.subscribeReliableDeliveryFailures?.(handler) ??
-        (() => undefined),
+      sendFileChunk: async payload => {
+        if (!supportsInput('fileDrop')) throw Error('File input unavailable');
+        await requestPeerData(webRtcInputReliableChannelRef.current, payload);
+      },
       sendVolatile: payload => {
         if (!supportsInput(payload.type)) return false;
         if (lastViewerInputAtRef) lastViewerInputAtRef.current = Date.now();
@@ -972,10 +904,6 @@ export const useWebRtcLiveStreamInteractions = ({
           });
           return false;
         }
-        // A shared reliable channel is the only direct control path provided by
-        // Cloudflare Realtime today. Keep the latest hover/drag/scroll even when
-        // the channel is over-buffered — dropping it froze the remote cursor
-        // until the next mousemove after drain, which often never came.
         if (
           payload.type === 'move' &&
           shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)
@@ -1251,7 +1179,7 @@ export const useWebRtcLiveStreamInteractions = ({
       pendingKeyboardTextRef.current += text;
       // The open reliable channel and host already serialize input. Batch only
       // when the viewer may need to send text through the HTTP fallback.
-      if (!preferFallbackInputTransport && webRtcInputReliableChannelRef.current?.readyState === 'open') {
+      if (webRtcInputReliableChannelRef.current?.readyState === 'open') {
         flushPendingKeyboardType();
         return;
       }
@@ -1276,7 +1204,7 @@ export const useWebRtcLiveStreamInteractions = ({
         flushPendingKeyboardType(batchGeneration);
       }, delayMs);
     },
-    [flushPendingKeyboardType, preferFallbackInputTransport, webRtcInputReliableChannelRef]
+    [flushPendingKeyboardType, webRtcInputReliableChannelRef]
   );
 
   useEffect(() => {
@@ -4937,28 +4865,11 @@ export const useWebRtcLiveStreamInteractions = ({
   );
 
   const readRemoteClipboardText = useCallback(async (): Promise<string> => {
-    if (!sessionId || !employeeId) {
-      return '';
-    }
-    const response = await runtimeAPI.requestEndpoint(
-      RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_CLIPBOARD,
-      {
-        input: {
-          sessionId,
-        },
-        query: {
-          employeeId,
-          ...(deviceId ? { deviceId } : {}),
-        },
-        transport: deviceId ? 'http' : undefined,
-      }
-    );
-    return response &&
-      typeof response === 'object' &&
-      typeof (response as { text?: unknown }).text === 'string'
-      ? (response as { text: string }).text
-      : '';
-  }, [deviceId, employeeId, sessionId]);
+    if (!webrtcSessionId || streamType !== 'desktop' || registeredDeviceId) return '';
+    return requestPeerData(webRtcInputReliableChannelRef.current, {
+      type: 'readDesktopClipboard', webrtcSessionId,
+    });
+  }, [registeredDeviceId, streamType, webRtcInputReliableChannelRef, webrtcSessionId]);
 
   const readRemoteClipboardTextAfterCopy = useCallback(
     async (sentinel: string): Promise<string> => {
@@ -5755,8 +5666,6 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
 
-      // Small files retain legacy complete-file input. Large files use a
-      // versioned HTTP-only event, rejected by old hosts before any write.
       const chunkBytes = FILE_DROP_CHUNK_BYTES;
       const toBase64 = (bytes: Uint8Array): string => {
         let binary = '';

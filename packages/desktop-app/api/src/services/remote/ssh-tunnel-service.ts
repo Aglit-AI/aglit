@@ -27,13 +27,9 @@ type Outgoing = {
   authorizedAt: number; idleRounds: number; projectId?: string;
   wakeSequence?: number; wakeRead?: () => void;
 };
-type RegistrationCheck = { scope: string; expires: number; devices: Promise<ReadonlySet<string>> };
-const RETRYABLE_REGISTRATION_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
-// A recent successful inventory stays authoritative while a refresh is slow or
-// fails transiently. A refresh that completes without the device revokes at once.
-// At 60 s, ten concurrent chat tunnels on a loaded Mike all queued behind one
-// timed-out account read and dropped together (2026-12-07).
-const REGISTRATION_GRACE_MS = 5 * 60_000;
+// Keep project and owner sessions distinct when preparing, claiming and revoking.
+const bindingFor = (email: string, sessionId: string, projectOnly: boolean) =>
+  JSON.stringify([email, sessionId, projectOnly]);
 // Each wire exchange used to re-read the owner, settings and registration twice.
 // The ProxyCommand polls continuously, so ten tunnels made hundreds of these
 // checks a second and starved the main process. Recheck at most this often per
@@ -64,15 +60,13 @@ export class SshTunnelService {
   private readonly incoming: SshTunnelStreams;
   private readonly outgoing = new Map<string, Outgoing>();
   private readonly projectSockets = new Set<{ terminate(): void }>();
-  private registrationCheck?: RegistrationCheck;
   private clientSweepAt = 0;
-  private lastRegistration?: { scope: string; at: number; devices: ReadonlySet<string> };
   constructor(private readonly storage: FileStorageManager) {
     this.incoming = new SshTunnelStreams(storage.userDataPath);
     container.resolve(RemoteSessionService).onClientRevoked(summary =>
       this.incoming.closeRevokedSessions(new Set(summary.sessions
         .filter(session => session.status === 'active')
-        .map(session => JSON.stringify([session.userEmail, session.sessionId])))));
+        .flatMap(session => [false, true].map(project => bindingFor(session.userEmail, session.sessionId, project))))));
 
     const timer = setInterval(() => {
       // An exchange in progress is not idle, however long a slow check takes.
@@ -99,47 +93,14 @@ export class SshTunnelService {
    * else owns were refused here, which left their Windows projects unavailable.
    * Recheck during live streams too; a successful upgrade is not a lasting grant. */
   private async assertRegisteredOwner(owner: Awaited<ReturnType<typeof currentModelOwner>>, deviceId: string) {
-    const scope = JSON.stringify([owner.ownerId, owner.sessionId, owner.email]);
-    let check = this.registrationCheck;
-    if (check?.scope !== scope || check.expires <= Date.now()) {
-      // The endpoint returns the whole account inventory. Source and peer checks
-      // can share a fresh read while still validating each requested device.
-      const devices = this.readRegisteredDevices(owner);
-      const current: RegistrationCheck = { scope, expires: Infinity, devices };
-      check = this.registrationCheck = current;
-      void devices.then(value => {
-        current.expires = Date.now() + 5000;
-        if (this.registrationCheck === current) this.lastRegistration = { scope, at: Date.now(), devices: value };
-      }, () => { if (this.registrationCheck === current) this.registrationCheck = undefined; });
-    }
-    // Live SMB tunnels check every exchange. Awaiting each refresh stalled the wire
-    // past the CLI's 45s exchange limit on a slow account API and unmounted Mike's
-    // project (2026-11-30). A recent successful answer stays authoritative while the
-    // refresh runs; a completed refresh that drops the device still revokes at once.
-    const last = this.lastRegistration;
-    const devices = check.expires === Infinity && last?.scope === scope && Date.now() - last.at < REGISTRATION_GRACE_MS
-      ? last.devices : await check.devices;
-    if (!devices.has(deviceId)) throw Error('SSH personal device registration revoked');
-  }
-  private async readRegisteredDevices(owner: Awaited<ReturnType<typeof currentModelOwner>>) {
-    // Share this computer's account roster read (single-flight, owner-checked before
-    // and after) instead of a second cache of the same URL: each live tunnel re-read
-    // it every 5 s on its own, a large share of the Staging device-list load.
-    const read = (refreshOnce: boolean) =>
-      readEnrolledAccountDevices(this.storage, undefined, { view: 'enrollment', refreshOnce });
-    let devices: Awaited<ReturnType<typeof readEnrolledAccountDevices>>;
-    try { devices = await read(false); }
-    catch (error) {
-      // A slow or transiently failing read is retried once; any other status refuses.
-      const status = (error as { status?: number }).status;
-      if (status !== undefined && !RETRYABLE_REGISTRATION_STATUSES.has(status))
-        throw Error(`SSH owner registration unavailable (HTTP ${status})`);
-      devices = await read(true);
-    }
+    // Share one revision-aware lookup across streams. Never authorize from a
+    // second stale snapshot after the account service has refused registration.
+    const devices = await readEnrolledAccountDevices(this.storage, undefined, {view:'enrollment', maxAgeMs:30_000});
     const current = await currentModelOwner(this.storage);
-    if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email) throw Error('SSH account changed');
-    // The shared read already drops disabled and local-only computers.
-    return new Set<string>(devices.filter(device => device.owned === true).map(device => device.deviceId));
+    if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email)
+      throw Error('SSH account changed');
+    if (!devices.some(device => device.owned === true && device.deviceId === deviceId))
+      throw Error('SSH personal device registration revoked');
   }
   async status() {
     return this.connectionStatus(false);
@@ -187,7 +148,7 @@ export class SshTunnelService {
   }
   async remote(action: 'open' | 'close', email: string, token: string, body: any, peerKey?: string | null, projectOnly = false) {
     const session = await this.assertIncoming(email, token, undefined, projectOnly);
-    const binding = JSON.stringify([email, session, projectOnly]);
+    const binding = bindingFor(email, session, projectOnly);
     if (action === 'open') {
       // The relay cannot inspect the encrypted body. Refuse a shell, bare port
       // forward or phone delegation on the signed computer-to-computer route.
@@ -211,9 +172,12 @@ export class SshTunnelService {
     }
     await this.incoming.close(body.tunnel_id, binding); return { closed: true };
   }
+  async offerStream(tunnelId: string) {
+    return this.incoming.offer(tunnelId);
+  }
   async claimStream(email: string, token: string, sessionId: string, tunnelId: string, projectOnly = false) {
     await this.assertIncoming(email, token, sessionId, projectOnly);
-    return this.incoming.claim(JSON.stringify([email, sessionId, projectOnly]), tunnelId);
+    return this.incoming.claim(bindingFor(email, sessionId, projectOnly), tunnelId);
   }
   async mountWindowsProject(record: import('../devices/project-share-registry.cjs').FolderSyncRecord,
       authentication?: {challenge_id:string; code:string}, foreground = false) {
@@ -243,13 +207,13 @@ export class SshTunnelService {
       const response = await requestPrivateDevice(deps,'openSshTunnel',
         {purpose:'project-smb',project_id:group,client_platform:'win32'},AbortSignal.timeout(25000),authentication,{foreground});
       if (!response.ok) throw Error('Project source declined the SMB connection');
-      const {tunnel_id,project} = await response.json() as {tunnel_id:string; project?:{groupId:string;user:string;password:string}};
+      const {tunnel_id,project,privateStream,peerRoute} = await response.json() as {tunnel_id:string; peerRoute?: import("./peer-stream-network").PeerRoute; privateStream?:unknown; project?:{groupId:string;user:string;password:string}};
       if (typeof tunnel_id !== 'string' || !/^[a-f0-9-]{36}$/.test(tunnel_id)) throw Error('Invalid project session');
       let closing: Promise<void> | undefined;
       closeTunnel = () => closing ??= requestPrivateDevice(deps,'closeSshTunnel',{tunnel_id},AbortSignal.timeout(10000)).then(() => {}, () => {});
       if (project?.groupId !== group || project.user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(project.password))
         throw Error('Invalid project credentials');
-      return { request: await preparePrivateSshWebSocket(deps, tunnel_id),
+      return { request: await preparePrivateSshWebSocket(deps, tunnel_id, privateStream, peerRoute),
         project: { share: group, user: project.user, password: project.password } };
     };
     const transport = startWindowsProject(prepare, identity);
@@ -335,14 +299,9 @@ export class SshTunnelService {
     try {
       const identityFile = await createSshKey(directory, 'identity');
       const public_key = await readSshPublicKey(identityFile);
-      let response = await request('openSshTunnel', { public_key, ...(input.purpose ? { purpose: input.purpose } : {}), ...(input.project_id ? { project_id: input.project_id, client_platform: process.platform } : {}) });
-      // Older desktops reject unknown purposes before opening a tunnel.
-      // Never retry an authentication failure or a command that already ran.
-      if (input.purpose === 'exec' && response.status === 400) {
-        response = await request('openSshTunnel', { public_key });
-      }
+      const response = await request('openSshTunnel', { public_key, ...(input.purpose ? { purpose: input.purpose } : {}), ...(input.project_id ? { project_id: input.project_id, client_platform: process.platform } : {}) });
       if (!response.ok) throw Error(`SSH tunnel request failed (HTTP ${response.status})`);
-      const result = await response.json() as { tunnel_id: string; username: string; host_key: string; project?: { port: number; groupId: string; user: string; password: string } };
+      const result = await response.json() as { tunnel_id: string; peerRoute?: import("./peer-stream-network").PeerRoute; privateStream?: unknown; username: string; host_key: string; project?: { port: number; groupId: string; user: string; password: string } };
       if (!/^[a-f0-9-]{36}$/.test(result.tunnel_id) || !/^[A-Za-z0-9._-]{1,64}$/.test(result.username) || !/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(result.host_key))
         throw Error('Invalid SSH endpoint identity');
       remoteId = result.tunnel_id;
@@ -358,7 +317,7 @@ export class SshTunnelService {
         await fs.writeFile(secretFile, share.password, { flag: 'wx', mode: 0o600 });
         projectMount = { port: share.port, share: share.groupId, user: share.user, secret_file: secretFile };
       }
-      const connection = await openPrivateSshWebSocket(deps, remoteId);
+      const connection = await openPrivateSshWebSocket(deps, remoteId, result.privateStream, result.peerRoute);
       socket = connection.socket;
       await identity(true);
       const stream = connection.stream;
@@ -455,7 +414,7 @@ export class SshTunnelService {
     await Promise.all([this.incoming.closeProjects(), ...[...this.outgoing.values()]
       .filter(entry => entry.projectId).map(entry => this.closeOutgoing(entry.id, 'Project Sync disabled'))]);
   }
-  async stop() { for (const socket of this.projectSockets) socket.terminate(); this.registrationCheck = undefined; this.lastRegistration = undefined; await this.incoming.closeAll(); await Promise.all([...this.outgoing.keys()].map(id => this.closeOutgoing(id, 'app stopping'))); }
+  async stop() { for (const socket of this.projectSockets) socket.terminate(); await this.incoming.closeAll(); await Promise.all([...this.outgoing.keys()].map(id => this.closeOutgoing(id, 'app stopping'))); }
 }
 // Native controls and API routes may be bundled separately in the same process.
 const registry = globalThis as typeof globalThis & { __aglitPrivateSshServices?: Map<string, SshTunnelService> };

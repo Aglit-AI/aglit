@@ -774,10 +774,9 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     'root-agent';
   const displayId =
     typeof body.displayId === 'number' && Number.isFinite(body.displayId) ? body.displayId : 1;
-  const streamTransport =
-    body.streamTransport === 'frames' || body.streamTransport === 'frame' ? 'frames' : 'webrtc';
+  const streamTransport = 'webrtc';
   const watchOnly = Boolean(getRestrictedTeamRole(req));
-  if (watchOnly && (streamTransport !== 'webrtc' || !remoteClientRequestContext.getStore())) {
+  if (watchOnly && !remoteClientRequestContext.getStore()) {
     return res.status(403).json({ error: 'team_role_forbidden' });
   }
   const streamId = `display-${displayId}`;
@@ -809,21 +808,6 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
         pending: true,
         seededFirstFrame: false,
       });
-    }
-    let ensureDesktopStreamMs = 0;
-    if (streamTransport !== 'webrtc') {
-      await displayBoundsPromise;
-      const ensureStartedAt = Date.now();
-      await desktopService.ensureDesktopStreamStarted({
-        employeeId: requestedEmployeeId,
-        sessionId,
-        streamId,
-        label,
-        streamType: 'desktop',
-        captureTarget,
-        alwaysOn: true,
-      });
-      ensureDesktopStreamMs = Date.now() - ensureStartedAt;
     }
 
     const interactiveStartedAt = Date.now();
@@ -860,7 +844,6 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       requestedEmployeeId,
       displayId,
       streamTransport,
-      ensureDesktopStreamMs,
       startInteractiveCaptureMs,
       totalMs: Date.now() - requestStartedAt,
       success: interactiveResult.success,
@@ -876,49 +859,6 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     }
 
     const displayBounds = await displayBoundsPromise;
-    const seedStartedAt = Date.now();
-    const seededFirstFrame =
-      interactiveResult.pending === true
-        ? null
-        : await withTimeout(
-            desktopService.seedInteractiveStreamFrame({
-              employeeId: requestedEmployeeId,
-              sessionId,
-              streamId,
-              streamType: 'desktop',
-              captureTarget,
-              streamTransport,
-              label,
-              metadata: {
-                displayId,
-                displayBounds,
-                source: 'start_desktop_live_stream',
-              },
-            }),
-            1500,
-            null,
-            () =>
-              console.warn('[RemoteAccessRouter] Timed out seeding desktop stream first frame', {
-                sessionId,
-                streamId,
-                requestedEmployeeId,
-                displayId,
-                streamTransport,
-              })
-          );
-    const seedFirstFrameMs = Date.now() - seedStartedAt;
-    logRemoteAccessInfo('[RemoteAccessRouter] Desktop live stream seeded first frame', {
-      sessionId,
-      streamId,
-      requestedEmployeeId,
-      displayId,
-      streamTransport,
-      seedFirstFrameMs,
-      seededFirstFrame: Boolean(seededFirstFrame),
-      seededFirstFramePath: seededFirstFrame?.hostPath ?? null,
-      pending: interactiveResult.pending === true,
-    });
-
     return res.json({
       success: true,
       streamId,
@@ -926,11 +866,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       ...(displayBounds ? { displayBounds } : {}),
       streamTransport,
       pending: interactiveResult.pending === true,
-      seededFirstFrame: Boolean(seededFirstFrame),
-      ...(seededFirstFrame?.hostPath ? { seededFirstFramePath: seededFirstFrame.hostPath } : {}),
-      ...(seededFirstFrame?.timestamp
-        ? { seededFirstFrameTimestamp: seededFirstFrame.timestamp }
-        : {}),
+      seededFirstFrame: false,
     });
   } catch (error) {
     console.error('❌ [RemoteAccessRouter] Failed to start desktop live stream:', error);

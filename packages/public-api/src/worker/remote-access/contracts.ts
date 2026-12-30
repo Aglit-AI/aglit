@@ -1,4 +1,3 @@
-import type { RemoteDesktopTurnEnv } from './turn-credentials';
 import type { DeviceDirectoryEntry } from '@aglit-ai/types/device-registration';
 import type {
   AnalyticsEngineDataset,
@@ -129,7 +128,7 @@ export type ProxiedRequestOptions = {
   };
 };
 
-export interface RemoteChatEnv extends PrivateDeviceTransportEnv, RemoteDesktopTurnEnv {
+export interface RemoteChatEnv extends PrivateDeviceTransportEnv {
   USER_REGISTRY: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
   USER_TUNNELS: KVNamespace;

@@ -18,7 +18,7 @@ export const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * Allowed WebSocket paths for remote access.
  * WebSocket upgrades to paths not in this list will be rejected.
  */
-export const ALLOWED_WEBSOCKET_PATHS = new Set([...VOICE_WEBSOCKET_PATHS, '/ssh/stream', '/remote-access/api/ssh/stream']);
+export const ALLOWED_WEBSOCKET_PATHS = new Set<string>(VOICE_WEBSOCKET_PATHS);
 
 /**
  * Check if a WebSocket path is allowed.

@@ -1,3 +1,4 @@
+import { directIcePolicy as createDirectIcePolicy } from '../../../../../host-setup-shared/src/contracts/direct-ice';
 import type { LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 
 import { hasRemoteWorkspaceContext, isPublicRemoteRuntime } from '../../../config/remote-runtime';
@@ -126,26 +127,12 @@ export const normalizeWebRtcIceServers = (value: unknown): RTCIceServer[] => {
   return DEFAULT_WEBRTC_ICE_SERVERS.map(server => ({ ...server }));
 };
 
-export const normalizeWebRtcViewerTurnServers = (value: unknown): RTCIceServer[] => {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap(server => {
-    if (typeof server?.username !== 'string' || !server.username ||
-        typeof server?.credential !== 'string' || !server.credential) return [];
-    const rawUrls: unknown[] = Array.isArray(server.urls) ? server.urls : [server.urls];
-    const urls = rawUrls
-      .filter((url): url is string => typeof url === 'string')
-      .map(url => url.trim())
-      .filter(url => /^turns?:/i.test(url));
-    return urls.length ? [{ urls, username: server.username, credential: server.credential }] : [];
-  });
-};
-
 export const summarizeWebRtcIceServers = (iceServers: RTCIceServer[]) =>
   iceServers.map(server => ({ urls: server.urls }));
 
 export const createWebRtcPeerConnectionConfiguration = (
   iceServers: RTCIceServer[]
-): RTCConfiguration => ({ iceServers: normalizeWebRtcIceServers(iceServers) });
+): RTCConfiguration => ({ iceServers: iceServers.length ? normalizeWebRtcIceServers(iceServers) : [] });
 
 type RouteCandidate = { candidateType?: string; address?: string; ip?: string };
 
@@ -181,74 +168,8 @@ export const filterWebRtcTailnetSdp = (sdp: string): string =>
   sdp.replace(/^a=candidate:[^\r\n]*(?:\r?\n|$)/gim, line =>
     isWebRtcTailnetHostCandidateLine(line) ? line : '');
 
-// `direct-or-relay` runs direct and account-relay candidates in one ICE session
-// (iceTransportPolicy 'all'): ICE prefers a direct pair when one works and uses
-// the relay otherwise, so NAT-isolated hosts no longer wait out a direct-only
-// attempt first. It is used only when account relay servers are configured.
-export type WebRtcDesktopIceAttempt = 'direct-or-relay' | 'direct-udp' | 'turn-udp' | 'turn-tcp' | 'tailnet';
-
-export const WEBRTC_DESKTOP_ICE_ORDER: readonly WebRtcDesktopIceAttempt[] = [
-  'direct-or-relay', 'direct-udp', 'turn-udp', 'turn-tcp', 'tailnet',
-];
-
-export const getWebRtcDesktopIceAttempts = (
-  turnServers: RTCIceServer[],
-  accountRelayServers: RTCIceServer[] = []
-): WebRtcDesktopIceAttempt[] => {
-  const attempts: WebRtcDesktopIceAttempt[] = accountRelayServers.length ? ['direct-or-relay'] : ['direct-udp'];
-  for (const transport of ['udp', 'tcp'] as const) {
-    if (getWebRtcTurnServersForTransport(turnServers, transport).length) attempts.push(`turn-${transport}`);
-  }
-  return attempts;
-};
-
-export const getWebRtcTurnServersForTransport = (
-  servers: RTCIceServer[],
-  transport: 'udp' | 'tcp'
-): RTCIceServer[] => servers.flatMap(server => {
-  const urls = (Array.isArray(server.urls) ? server.urls : [server.urls]).filter(url => {
-    const requested = /[?&]transport=(udp|tcp)(?:&|$)/i.exec(url)?.[1]?.toLowerCase();
-    return (requested ?? (/^turns:/i.test(url) ? 'tcp' : 'udp')) === transport;
-  });
-  return urls.length ? [{ ...server, urls }] : [];
-});
-
-export const filterWebRtcDesktopIceCandidate = (
-  line: string,
-  attempt: WebRtcDesktopIceAttempt,
-  side: 'viewer' | 'host'
-): boolean => {
-  if (!line) return true;
-  if (attempt === 'tailnet') return isWebRtcTailnetHostCandidateLine(line);
-  const fields = line.trim().split(/[ \t]+/);
-  if (fields[2]?.toLowerCase() !== 'udp' || fields[6]?.toLowerCase() !== 'typ') return false;
-  const type = fields[7]?.toLowerCase();
-  if (attempt === 'direct-or-relay') return type === 'host' || type === 'srflx' || type === 'prflx' || type === 'relay';
-  return attempt !== 'direct-udp' && side === 'viewer'
-    ? type === 'relay'
-    : type === 'host' || type === 'srflx' || type === 'prflx';
-};
-
-export const filterWebRtcDesktopIceSdp = (
-  sdp: string,
-  attempt: WebRtcDesktopIceAttempt,
-  side: 'viewer' | 'host'
-): string => sdp.replace(/^a=candidate:[^\r\n]*(?:\r?\n|$)/gim, line =>
-  filterWebRtcDesktopIceCandidate(line, attempt, side) ? line : '');
-
-export const addWebRtcDesktopIceAttemptToOffer = (sdp: string, attempt: WebRtcDesktopIceAttempt): string =>
-  sdp.replace(/^m=/m, `a=x-aglit-ice-attempt:${attempt}${sdp.includes('\r\n') ? '\r\n' : '\n'}m=`);
-
-export const readWebRtcDesktopIceAttemptFromOffer = (sdp: string) => {
-  let attempt: WebRtcDesktopIceAttempt | null = null;
-  let count = 0;
-  const offer = sdp.replace(/^a=x-aglit-ice-attempt:([^\r\n]*)(?:\r?\n|$)/gm, (_line, value: string) => {
-    count += 1;
-    attempt = WEBRTC_DESKTOP_ICE_ORDER.find(candidate => candidate === value) ?? null;
-    return '';
-  });
-  return { sdp: offer, attempt: count === 1 ? attempt : null };
-};
+export const directIcePolicy = (tailnetOnly: boolean) =>
+  createDirectIcePolicy(tailnetOnly ? isWebRtcTailnetHostCandidateLine : undefined);
 
 export const isWebRtcTailnetCandidatePair = (
   local: RouteCandidate | null,

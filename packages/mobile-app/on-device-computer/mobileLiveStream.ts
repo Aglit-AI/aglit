@@ -1,3 +1,4 @@
+import { directIcePolicy } from '../../host-setup-shared/src/contracts/direct-ice';
 import { AppState } from 'react-native';
 import { MediaStream, RTCPeerConnection, type RTCIceCandidate } from 'react-native-webrtc';
 import { startMobileComputerCapture } from './mobileCapture';
@@ -31,7 +32,7 @@ export type MobileStreamInput = InputAction & {
   clientSentAtEpochMs?: number;
   inputDebugId?: string;
 };
-type PeerConfiguration = ConstructorParameters<typeof RTCPeerConnection>[0];
+const { applyIceCandidatePolicy, applyIceSdpPolicy } = directIcePolicy();
 export type MobileIceCandidate = { candidate: string; sdpMid?: string | null;
   sdpMLineIndex?: number | null; usernameFragment?: string | null };
 type IceCandidate = MobileIceCandidate;
@@ -106,7 +107,6 @@ function parseInput(raw: unknown, target: MobileStreamTarget): MobileStreamInput
 export type MobilePublisherOptions = {
   /** Caller must bind this to its authorized viewer/session, never untrusted input. */
   target: MobileStreamTarget;
-  configuration?: PeerConfiguration;
   source?: 'app' | 'diagnostic' | 'view-render';
   viewTag?: number;
   onIceCandidate(candidate: IceCandidate): void;
@@ -124,7 +124,9 @@ export async function createMobileForegroundPublisher(options: MobilePublisherOp
   if (AppState.currentState !== 'active') throw new Error('Mobile publishing requires the foreground app.');
   const capture = await startMobileComputerCapture(options.source ?? 'app', options.viewTag);
   let peer: RTCPeerConnection;
-  try { peer = new RTCPeerConnection(options.configuration); }
+  try { peer = new RTCPeerConnection({
+    iceServers: diagnosticEcho ? [] : [{ urls: 'stun:stun.l.google.com:19302' }],
+  }); }
   catch (error) { await capture.stop(); throw error; }
   const channels = new Map<string, Channel>();
   let closing: Promise<void> | undefined;
@@ -200,7 +202,10 @@ export async function createMobileForegroundPublisher(options: MobilePublisherOp
   peer.ondatachannel = (event: { channel: Channel }) => attach(event.channel);
   peer.onicecandidate = (event: { candidate: RTCIceCandidate | null }) => {
     if (!closing && event.candidate) {
-      try { options.onIceCandidate(event.candidate.toJSON()); } catch { fail('ICE signaling callback failed'); }
+      try {
+        const candidate = applyIceCandidatePolicy(event.candidate.toJSON());
+        if (candidate) options.onIceCandidate(candidate);
+      } catch { fail('ICE signaling callback failed'); }
     }
   };
   const changed = () => {
@@ -217,14 +222,14 @@ export async function createMobileForegroundPublisher(options: MobilePublisherOp
     if (closing) throw new Error('Publisher is closed.');
     if (remote) {
       if (!text(remote.sdp, 262_144) || remote.type !== 'offer') throw new Error('A bounded SDP offer is required.');
-      await peer.setRemoteDescription(remote);
+      await peer.setRemoteDescription({ type: remote.type, sdp: applyIceSdpPolicy(remote.sdp) });
     } else if (!channels.size) {
       attach(peer.createDataChannel(MOBILE_INPUT_RELIABLE, { ordered: true }));
       attach(peer.createDataChannel(MOBILE_INPUT_VOLATILE, { ordered: false, maxRetransmits: 0 }));
     }
     const result = remote ? await peer.createAnswer() : await peer.createOffer();
     await peer.setLocalDescription(result);
-    return { type: remote ? 'answer' : 'offer', sdp: result.sdp ?? '' };
+    return { type: remote ? 'answer' : 'offer', sdp: applyIceSdpPolicy(result.sdp ?? '') };
   };
   if (AppState.currentState !== 'active') { await stop('App left foreground'); throw new Error('App left foreground while capture started.'); }
   return {
@@ -235,7 +240,7 @@ export async function createMobileForegroundPublisher(options: MobilePublisherOp
     acceptOffer: (offer: Description) => description(offer),
     async acceptAnswer(answer: Description) {
       if (closing || answer.type !== 'answer' || !text(answer.sdp, 262_144)) throw new Error('A bounded SDP answer is required for an active publisher.');
-      await peer.setRemoteDescription(answer);
+      await peer.setRemoteDescription({ type: answer.type, sdp: applyIceSdpPolicy(answer.sdp) });
     },
     async addIceCandidate(candidate: IceCandidate) {
       if (closing || !object(candidate) || !closed(candidate, ['candidate', 'sdpMid', 'sdpMLineIndex', 'usernameFragment']) ||
@@ -245,7 +250,7 @@ export async function createMobileForegroundPublisher(options: MobilePublisherOp
           (candidate.sdpMLineIndex !== undefined && candidate.sdpMLineIndex !== null && (!Number.isSafeInteger(candidate.sdpMLineIndex) || (candidate.sdpMLineIndex as number) < 0))) {
         throw new Error('Invalid ICE candidate or closed publisher.');
       }
-      await peer.addIceCandidate(candidate);
+      if (applyIceCandidatePolicy(candidate)) await peer.addIceCandidate(candidate);
     },
     getStats: () => peer.getStats(),
     stop,
@@ -297,7 +302,7 @@ export async function openMobileDiagnosticLoopback() {
       else if (toPublisher.length < 32) toPublisher.push(candidate);
       else reject(new Error('Diagnostic publisher ICE queue overflow.'));
     };
-    const creation = createMobileForegroundPublisher({ target, configuration: { iceServers: [] }, source: 'diagnostic',
+    const creation = createMobileForegroundPublisher({ target, source: 'diagnostic',
       onInput: () => {}, onStopped: reason => { closeReceiver(); reject(new Error(reason)); }, onIceCandidate: candidate => {
         if (disposed) return;
         if (receiverReady) void receiver.addIceCandidate(candidate).catch(reject);

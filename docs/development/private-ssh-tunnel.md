@@ -1,24 +1,39 @@
-# SSH over Aglit's existing private tunnel
+# Direct SSH and project file streams
 
-## Development transport and discovery
+The gateway coordinates authenticated bootstrap, open and close. It rejects
+SSH and project stream upgrades. Changing the gateway before upgrading clients
+will interrupt older versions, so qualify and update both endpoints first.
 
-Production requires `ENVIRONMENT=production` and the existing private Cloudflare
-VPC binding. Development requires `ENVIRONMENT=development` plus an operator-owned
-`AGLIT_DEV_TAILSCALE_ORIGINS` map, for example
-`{"device-id":"https://computer.tailnet-name.ts.net:8443"}`. It accepts only verified
-HTTPS Tailscale device origins, with no credentials, path or query. The map is
-server configuration, never a request parameter. Use tailnet-only
-[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve), never public
-Funnel. Bind the native development API to loopback behind Serve. Do not disable
-certificate verification. Numeric `100.x` HTTP origins are rejected: that address
-range alone cannot attest to VPN routing, and a routing mistake must not expose
-account headers. Missing or invalid SSH routes fail closed; production ignores
-the development map.
-The operator must preserve tailnet-only Serve configuration and disable Funnel
-for that service; a `.ts.net` spelling alone cannot prove a separate operator has
-not published the service. This implementation never configures Funnel.
-Existing viewer authentication, signed requests, device fingerprint verification
-and encrypted preparation still apply. Private routing alone grants no access.
+## Transport and discovery
+
+A successful encrypted open can include two peer routes.
+
+* The source opens temporary TLS listeners on specific private IPv4 interfaces.
+  Each accepts only the pending tunnel's WebSocket upgrade. Its certificate and
+  endpoint list travel inside the nonce-bound encrypted response. The native
+  desktop client probes eligible endpoints without credentials, preferring the
+  LAN and allowing an already connected private overlay. It checks the pinned
+  certificate and IP name again when sending the signed upgrade. The listener
+  closes at claim, cancellation or expiry. The OS SSH service and project file
+  server remain private to the host.
+* If the machine already provides a Tailscale Serve route, clients can verify a
+  fresh signed nonce against the enrolled device identity before connecting to
+  that HTTPS origin. Tailscale can itself relay traffic.
+
+Desktop clients use Serve if the TLS probe cannot reach a peer. They never
+retry a signed upgrade or command through the gateway. Mobile project clients
+use Serve when offered and otherwise need a native build with pinned TLS
+support. Android shell execution still requires Serve. These routes do not
+install a system VPN or provide Internet NAT traversal. Without a reachable
+peer, the operation fails. Browser traffic is separate.
+
+The direct connection carries only the device session header and the signed
+upgrade. The source checks the one-use signature, viewer session, project scope
+and pending tunnel binding. The account roster is shared across streams with a
+30-second client freshness cap and invalidation on device notices. Explicit
+refusals close a stream. The source has a separate two-minute watchdog for
+unanswered authorization checks. Revocation matches the session in both
+project and shell bindings.
 
 Agents discover the connection convention using
 `p1_system {"action":"get_ssh_access"}`. The generated runtime API exposes
@@ -28,22 +43,8 @@ inventory. A candidate is not proof that Remote Control is enabled on the target
 verified target fingerprint from `aglit ssh status --json` before connecting.
 Discovery does not change settings, enroll a device or open a shell.
 
-Mobile native agents and their runtime API return the same convention, explicitly
-reporting `unavailable_in_this_runtime` for account inventory. The mobile native
-host currently has no injected Aglit account-inventory capability and no native
-SSH executor; it must not invent an inventory or claim phone SSH support. Managed
-or signed-out desktop agents can also read the convention without account data.
-Production mobile Remote Control keeps its current route and VPN settings.
-
-This source implementation uses OpenSSH over a signed WebSocket forwarded by the
-existing Cloudflare private VPC transport. It does not install Headscale, provision
-a relay service, create a public SSH hostname, enable public Cloudflare ingress,
-open a LAN SSH listener, or change router/firewall rules. It is not deployed.
-
-The old remote HTTP polling transport is not exposed. HTTP prepares and closes a
-session; standard SSH wire bytes then stream through the existing WebSocket proxy.
-The CLI uses bounded local SDK exchanges to bridge its OpenSSH process to the
-native WebSocket; those exchanges stay on the owner-authenticated local socket.
+The CLI uses bounded local SDK exchanges to bridge OpenSSH to the native
+WebSocket. Windows and mobile project clients carry SMB on the private stream.
 
 ## Authorization and connection
 
@@ -56,16 +57,15 @@ sequenceDiagram
   participant SSH as Unprivileged OpenSSH
   CLI->>Local: Private SDK handshake
   Local->>Worker: Existing OAuth and encrypted viewer bootstrap
-  Worker->>Target: Existing private VPC binding
+  Worker->>Target: Authorized control request
   Target-->>Local: Signed device proof
   Note over Local: Verify independently obtained device fingerprint
   Local->>Target: Signed encrypted open + ephemeral SSH public key
   Note over Target: Check current owner, Remote Control, personal enrollment, viewer session
   Target->>SSH: Private per-session configuration and loopback socket
-  Target-->>Local: Encrypted SSH host key and stream ID
-  Local->>Worker: One-use signed WebSocket upgrade
-  Note over Worker: Require private transport and current owner; deny impersonation
-  Worker->>Target: Private VPC WebSocket upgrade
+  Target-->>Local: Encrypted host key, stream ID and peer routes
+  Local->>Target: Verify pinned TLS or challenge Serve identity
+  Local->>Target: One-use signed WebSocket upgrade
   Note over Target: Verify signature, nonce, viewer binding and current access again
   CLI->>SSH: Standard SSH through the stream
 ```
@@ -76,18 +76,16 @@ authenticated owner and personal registration. A team invitation, employee signa
 device ID or forwarded email is insufficient. Impersonation cannot open the Worker
 stream. Existing Remote Control security-code preferences remain in force.
 
-The Worker permits the SSH stream only over private device transport. It never
-uses the development public fallback for this route. The normal consolidated
-middleware runs first; the native destination independently validates the viewer
-token, a one-use URL signature, and the exact prepared owner/session binding.
+The gateway checks tunnel preparation. On upgrade the native destination
+independently validates the viewer token, a one-use URL signature and the exact
+prepared owner/session binding.
 Unknown/duplicate query fields and caller-selected hosts/ports are rejected.
 
 The encrypted bootstrap and open response bind the destination to its persistent
 device identity. Obtain its fingerprint outside the relay being authenticated;
 do not auto-accept a fingerprint downloaded from that relay. OpenSSH then checks
 the temporary SSH host key with `StrictHostKeyChecking=yes`. It performs its own
-end-to-end key exchange and encryption. Cloudflare routes SSH ciphertext; it is
-not used to interpret commands or implement the SSH protocol.
+end-to-end key exchange and encryption. The SSH client and server own the protocol.
 
 This inherits Aglit's account/authorization trust model. It authorizes an owner's
 authenticated viewer, not independently attested source hardware. A compromised

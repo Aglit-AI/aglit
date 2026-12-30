@@ -1,10 +1,9 @@
 import { isSameHostedEnvironmentOrigin } from '../../auth/deployment';
-import { proxyAccountFolderExchange } from './account-folder-sync-proxy';
 import {
-  isPrivateFolderSyncOperation, folderSyncExchangeTimeoutMs, isProjectTunnelRequest,
-  permitsSignedPeerRequest, usesHostedProjectRelay,
+  isRetiredFolderExchange, isProjectTunnelRequest,
+  permitsSignedPeerRequest, usesHostedPeerControl,
 } from './private-folder-sync-policy';
-import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './private-ssh-policy';
+import { isPrivateSshStream, isPrivateSshOperation } from './private-ssh-policy';
 import { permitsPrivateSshTransport } from './private-device-transport';
 import { enrolledComputerIdentity } from '../computer-identity';
 import { globalRemoteDeviceKey } from '../global-device-registration-key';
@@ -87,7 +86,6 @@ import {
   normalizeRemoteSessionResponseCookies,
 } from './auth-session';
 import { registerRemoteDesktopRealtimeRoutes } from './realtime-handlers';
-import { handleRemoteDesktopTurnCredentials, REMOTE_DESKTOP_TURN_CREDENTIALS_PATH } from './turn-credentials';
 import { isLongLivedRemoteChatProxyRequest, isNativeVoiceOfferProxyRequest } from './long-lived-proxy-request';
 import { createRemoteDesktopRealtimeHandlers } from './realtime-service';
 import {
@@ -1187,8 +1185,6 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       inputs.pathname === '/remote-access/api/auth/session' &&
       (environment === 'development' || environment === 'staging') ? {} : undefined;
     const startedAt = timing && Date.now();
-    const folderExchange = await proxyAccountFolderExchange(c);
-    if (folderExchange) return folderExchange;
     let decodedPath: string;
     try { decodedPath = decodeURIComponent(inputs.pathname).replace(/\/+$/, '').toLowerCase(); }
     catch { return c.json({ error: 'invalid_remote_path' }, 400); }
@@ -1215,20 +1211,26 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
   authorize: async (c, inputs, principal) => {
     const empty = { deviceId: null, workspaceId: null, selectedDevice: null, selectedRecord: null, visibleDevices: [], allowedDeviceIds: [] };
     const env = getRemoteEnv(c);
-    const ownerOnlySsh = isPrivateSshOperation(inputs.pathname) || isPrivateFolderSyncOperation(inputs.pathname);
+    // SSH and project bytes never traverse the account gateway, including for old clients.
+    if (isPrivateSshStream(inputs.pathname)) return c.json({error:'direct_stream_required'}, 410);
+    if (isRetiredFolderExchange(inputs.pathname)) return c.json({error:'file_replication_retired'}, 410);
+    const ownerOnlySsh = isPrivateSshOperation(inputs.pathname);
     const projectRequest = ownerOnlySsh && isProjectTunnelRequest(new URL(c.req.url));
-    let relayProject = false;
+    let hostedControl = false;
     if (ownerOnlySsh) {
       const targetId = inputs.target.deviceId;
       let privateTransport = false;
       try {
         privateTransport = permitsPrivateSshTransport(env, targetId || '');
         // An explicit target must pass authorizeDevice below, even for the computer's owner.
-        relayProject = projectRequest && !!targetId && inputs.target.deviceSource === 'query' &&
+        // Only the signed open/close messages may use hosted coordination.
+        // A shell additionally requires the same owner on both enrolled endpoints.
+        const sshControl = /^\/remote-access\/api\/ssh\/(open|close)$/.test(inputs.pathname);
+        hostedControl = sshControl && !!targetId && inputs.target.deviceSource === 'query' &&
           inputs.claims.deviceIds.length === 1 && inputs.claims.deviceIds[0] === targetId &&
-          usesHostedProjectRelay(env, targetId);
+          usesHostedPeerControl(env, targetId);
       } catch { /* Invalid transport stays denied. */ }
-      if ((!privateTransport && !relayProject) || principal.kind !== 'human' || principal.mechanism === 'impersonation')
+      if ((!privateTransport && !hostedControl) || principal.kind !== 'human' || principal.mechanism === 'impersonation')
         return c.json({ error: 'private_ssh_owner_required' }, 403);
     }
     if (principal.kind === 'public' || principal.kind === 'handler-capability') return empty;
@@ -1258,13 +1260,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       // console, and a computer stayed refused for more than a day with nothing to read.
       let peerRefusal: string | undefined;
       const ownerDevices = new Set<string>();
-      let signedProjectStreamDeviceId: string | undefined;
       let workspaceId = inputs.target.workspaceId || workspaceIds[0] || null;
       const teamAccess = createRequestTeamAccess(env, viewer.email ?? '');
-      let catalogPolicy: Set<string> | undefined;
-      const prepareCatalogPolicy = async (ids: string[]): Promise<void> => {
-        catalogPolicy = await teamAccess.devices(ids);
-      };
       // A runner must be able to verify its controller's enrolled public key.
       // Only the untargeted personal catalog is account-wide. Commands and
       // explicit device claims still require the normal computer scope.
@@ -1272,9 +1269,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         c.req.method === 'GET' && !new URL(c.req.url).search && !inputs.target.explicitDevice &&
         !suppliedDevices.length && !workspaceIds.length && principal.mechanism === 'session' &&
         principal.transport === 'session-header';
-      const authorizeDevice = async (
-        deviceId: string, registeredDevice?: ScopedRemoteDeviceRecord
-      ): Promise<boolean> => {
+      const authorizeDevice = async (deviceId: string): Promise<boolean> => {
         let signedPeer = false;
         if (sessionComputerId && !ownerKeyLookup && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) {
           if (principal.mechanism !== 'session' || principal.transport !== 'session-header' ||
@@ -1285,15 +1280,15 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           }
           signedPeer = true;
         }
-        if (relayProject && !signedPeer) {
+        if (hostedControl && !signedPeer) {
           deniedScope = 'computer_scope';
           return false;
         }
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
         // Every allowed computer needs its record. Read it alongside the ownership and team
         // checks instead of after them; it is used only once those checks allow the computer.
-        const registration = registeredDevice ? undefined : loadGlobalDeviceRegistrationByDeviceId(env, deviceId);
-        registration?.catch(() => undefined);
+        const registration = loadGlobalDeviceRegistrationByDeviceId(env, deviceId);
+        registration.catch(() => undefined);
         const [owned, identity] = await Promise.all([
           loadOwned(), enrolledComputerIdentity(env, deviceId),
         ]);
@@ -1301,18 +1296,18 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
         // A computer session reaches a teammate's computer only through the signed peer policy above.
         const projectTunnel = signedPeer && projectRequest;
-        const shared = (!sessionComputerId || signedPeer) && (!ownerOnlySsh || projectTunnel) && !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
-          (await teamAccess.devices([deviceId])).has(deviceId));
+        // Team membership alone never admits a browser or bearer token. The
+        // enrolled computer must prove its key, current network and exact request.
+        const shared = signedPeer && (!ownerOnlySsh || projectTunnel) && !ownedDevice &&
+          (await teamAccess.devices([deviceId])).has(deviceId);
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
-        const record = registeredDevice ?? await registration ?? ownedDevice ?? null;
+        const record = await registration ?? ownedDevice ?? null;
         const device = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
         const allowed = Boolean(device && device.enabled !== false && !isHiddenHostRuntimeTarget(device));
         if (!allowed) deniedScope = 'device_record';
         decisions.set(deviceId, allowed);
         if (allowed) {
           if (ownedDevice) ownerDevices.add(deviceId);
-          if ((shared || relayProject) && projectTunnel && isPrivateSshStream(inputs.pathname))
-            signedProjectStreamDeviceId = deviceId;
           devices.set(deviceId, device!);
           records.set(deviceId, record!);
         }
@@ -1364,24 +1359,15 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         const selectableOwned = sessionComputerId && !ownerKeyLookup
           ? ownedDevices.filter(device => remoteDeviceIdsMatch(device.deviceId, sessionComputerId))
           : ownedDevices;
-        const teams = sessionComputerId ? [] : await teamAccess.teams();
-        const teamIds = [...new Set(teams.flatMap(team => team.deviceIds))];
-        const sharedRecords: ScopedRemoteDeviceRecord[] = [];
-        for (let offset = 0; offset < teamIds.length; offset += 20) {
-          const batch = await Promise.all(teamIds.slice(offset, offset + 20).map(id => loadGlobalDeviceRegistrationByDeviceId(env, id)));
-          for (const record of batch) if (record) sharedRecords.push(record);
-        }
-        const candidates = mergeUniqueDevicesById([...selectableOwned,
-          ...sharedRecords.map(scopedRemoteDeviceToDeviceRegistration)
-            .filter((candidate): candidate is DeviceRegistration => Boolean(candidate))]);
-        if (!sessionComputerId) await prepareCatalogPolicy(candidates.map(candidate => candidate.deviceId));
-        const sharedById = new Map(sharedRecords.map(record => [record.deviceId, record]));
+        // Personal pickers do not enumerate teammates or perform per-team lookups.
+        // A verified peer request above can only add its explicit target.
+        const candidates = mergeUniqueDevicesById(selectableOwned);
         // A page bootstrap checks the full roster. Overlap independent KV reads
         // within bounded batches while retaining the original candidate order.
         for (let offset = 0; offset < candidates.length; offset += 8) {
           const batch = candidates.slice(offset, offset + 8);
           const allowed = await Promise.all(batch.map(({ deviceId }) =>
-            authorizeDevice(deviceId, sharedById.get(deviceId))
+            authorizeDevice(deviceId)
           ));
           for (const [index, { deviceId }] of batch.entries()) {
             if (allowed[index]) visible.push(devices.get(deviceId)!);
@@ -1408,7 +1394,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           !teamExtension()?.relay.allowsRestrictedRoute(restrictedTeamRole, c.req.method, inputs.pathname))
         return c.json({ error: 'team_role_forbidden' }, 403);
       return { deviceId, workspaceId, selectedDevice, selectedRecord, visibleDevices: visible,
-        allowedDeviceIds: visible.map(device => device.deviceId), restrictedTeamRole, signedProjectStreamDeviceId };
+        allowedDeviceIds: visible.map(device => device.deviceId), restrictedTeamRole };
     } catch (error) {
       console.warn('[RemoteAccess] Device authorization unavailable', {
         method: c.req.method,
@@ -3050,16 +3036,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   // Handle WebSocket upgrade requests (e.g., /voice/ws)
   const upgradeHeader = c.req.header('Upgrade');
   if (upgradeHeader?.toLowerCase() === 'websocket') {
-    if (isPrivateSshStream(forwardedPath) || isPrivateSshStream(url.pathname)) {
-      // Never create public ingress or use the development public fallback for
-      // SSH. A team viewer or employee grant is insufficient for a shell stream.
-      const context = getAuthorizedRemoteContext(c);
-      const identity = requestedDeviceId ? await enrolledComputerIdentity(env, requestedDeviceId) : null;
-      const projectStream = requestedDeviceId && context.signedProjectStreamDeviceId === requestedDeviceId &&
-        context.deviceId === requestedDeviceId && url.searchParams.get('projectOnly') === '1';
-      if (!projectStream && !mayOpenPrivateSsh(env, context, identity, requestedDeviceId || ''))
-        return c.json({ error: 'private_ssh_owner_required' }, 403);
-    }
+    if (isPrivateSshStream(forwardedPath) || isPrivateSshStream(url.pathname))
+      return c.json({error:'direct_stream_required'}, 410);
     // Validate WebSocket path against allowlist
     if (!isAllowedWebSocketPath(forwardedPath) && !isAllowedWebSocketPath(url.pathname)) {
       console.warn(
@@ -3363,7 +3341,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const requestBuildMs = elapsedMs(requestBuildStartedAt);
         const acceptHeader = request.headers.get('accept') ?? '';
         const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
-        const upstreamTimeoutMs = folderSyncExchangeTimeoutMs(method, forwardedPath, isEventStream
+        const upstreamTimeoutMs = (isEventStream
           ? REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS
           : isNativeVoiceOfferProxyRequest(method, forwardedPath)
             ? 75_000
@@ -3913,7 +3891,6 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
     c.header('Cache-Control', 'private, no-store');
     return c.json({ error: 'encrypted_device_route_required' }, 410);
   });
-  routeApp.get(REMOTE_DESKTOP_TURN_CREDENTIALS_PATH, c => handleRemoteDesktopTurnCredentials(c, getRemoteEnv(c)));
   registerRemoteDesktopRealtimeRoutes(routeApp, remoteDesktopRealtimeHandlers);
   for (const routePattern of REMOTE_ACCESS_PROXY_ROUTE_PATTERNS) {
     routeApp.all(routePattern, handleChatRequest);

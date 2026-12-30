@@ -9,12 +9,11 @@ import { teamExtension } from '../team-extension';
 import { currentSharedDeviceTeam } from './team-device-access';
 
 export function isProjectTunnelRequest({ pathname, searchParams }: URL): boolean {
-  return (pathname === '/remote-access/api/ssh/open' || pathname === '/remote-access/api/ssh/close' ||
-    pathname === '/remote-access/api/ssh/stream') &&
+  return (pathname === '/remote-access/api/ssh/open' || pathname === '/remote-access/api/ssh/close') &&
     searchParams.getAll('projectOnly').length === 1 && searchParams.get('projectOnly') === '1';
 }
 
-export function usesHostedProjectRelay(env: RemoteChatEnv, targetId: string): boolean {
+export function usesHostedPeerControl(env: RemoteChatEnv, targetId: string): boolean {
   return Boolean(env.AGLIT_HOSTED_RELAY) && hostedRelaySelected(env, targetId);
 }
 
@@ -49,23 +48,22 @@ export async function permitsSignedPeerRequest(
   const agentToolEmployee = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/.exec(url.pathname)?.[1];
   const reassignment = url.pathname === '/remote-access/api/models/task-reassignments';
   const employeeRoute = agentList || Boolean(agentToolEmployee) || reassignment;
-  const stream = url.pathname === '/remote-access/api/ssh/stream';
   const projectTunnel = isProjectTunnelRequest(url);
   // A controller can initiate a private owner shell without hosting one.
-  // Never treat this as a shared project tunnel or a hosted-relay operation.
-  const ownerTunnel = !query.has('projectOnly') && (stream ||
+  // Keep owner shell coordination separate from shared project permissions.
+  const ownerTunnel = !query.has('projectOnly') && (
     url.pathname === '/remote-access/api/ssh/open' || url.pathname === '/remote-access/api/ssh/close');
-  if (ownerTunnel && !stream && (request.headers.get('x-aglit-encrypted') !== '1' ||
+  if (ownerTunnel && (request.headers.get('x-aglit-encrypted') !== '1' ||
       request.headers.get('content-type') !== 'application/json')) return deny('owner_ssh_shape');
 
   try {
     // A relay-only source needs the signed enrollment handshake and catalog before a mount.
-    const relayProject = (bootstrap || catalog || projectTunnel) && usesHostedProjectRelay(env, targetId);
-    if (!relayProject && !permitsPrivateSshTransport(env, targetId)) return deny('private_transport');
-    const version = stream ? query.get('_v') : request.headers.get('x-aglit-request-version');
-    const timestamp = stream ? query.get('_ts') : request.headers.get('x-aglit-request-timestamp');
-    const nonce = stream ? query.get('_nonce') : request.headers.get('x-aglit-request-nonce');
-    const signature = stream ? query.get('_sig') : request.headers.get('x-aglit-request-signature');
+    const hostedControl = (bootstrap || catalog || projectTunnel || ownerTunnel) && usesHostedPeerControl(env, targetId);
+    if (!hostedControl && !permitsPrivateSshTransport(env, targetId)) return deny('private_transport');
+    const version = request.headers.get('x-aglit-request-version');
+    const timestamp = request.headers.get('x-aglit-request-timestamp');
+    const nonce = request.headers.get('x-aglit-request-nonce');
+    const signature = request.headers.get('x-aglit-request-signature');
     const sessionToken = request.headers.get(bootstrap ? 'x-aglit-bootstrap-nonce' : 'x-aglit-remote-session');
     if (version !== '2' || !timestamp || !nonce || !signature || !sessionToken) return deny('proof_missing');
     if (bootstrap && nonce !== sessionToken) return deny('bootstrap_nonce');
@@ -81,12 +79,11 @@ export async function permitsSignedPeerRequest(
       (bootstrap || providerSync || employeeRoute || catalog || projectTunnel);
     if (target.ownerUserId !== ownerId && !teammate) return deny('target_other_account');
     if ((!bootstrap && !catalog && !providerSync && !projectTunnel && !ownerTunnel && !employeeRoute) ||
-        request.method !== (stream || agentList ? 'GET' : 'POST') ||
-        stream !== (request.headers.get('upgrade')?.toLowerCase() === 'websocket') ||
+        request.method !== (agentList ? 'GET' : 'POST') ||
+        request.headers.has('upgrade') ||
         query.get('deviceId') !== targetId ||
         (bootstrap && request.headers.get('x-aglit-bootstrap-version') !== '2')) return deny('route_or_method');
-    const keys = ['deviceId', ...(projectTunnel ? ['projectOnly'] : []), ...(agentToolEmployee ? ['employeeId'] : []),
-      ...(stream ? ['tunnel_id', '_v', '_nonce', '_ts', '_sig'] : [])];
+    const keys = ['deviceId', ...(projectTunnel ? ['projectOnly'] : []), ...(agentToolEmployee ? ['employeeId'] : [])];
     if ([...query.keys()].length !== keys.length || keys.some(key => !query.get(key))) return deny('query_shape');
     if (agentToolEmployee && decodeURIComponent(agentToolEmployee) !== query.get('employeeId')) return deny('employee_mismatch');
     let teamRefusal = 'no_shared_team';
@@ -98,7 +95,7 @@ export async function permitsSignedPeerRequest(
     let body = {};
     if (agentList) {
       if (request.body) return deny('body_unexpected');
-    } else if (!stream) {
+    } else {
       const reader = request.clone().body?.getReader();
       if (!reader) return deny('body_missing');
       const chunks: Uint8Array[] = [];
@@ -134,21 +131,12 @@ export async function permitsSignedPeerRequest(
   } catch (error) { return deny('error: ' + (error instanceof Error ? error.message : String(error)).slice(0, 120)); }
 }
 
-/** Automerge synchronization messages must never use the development public-route
- * fallback. Reuse the private transport and authenticated human-owner boundary. */
-export function isPrivateFolderSyncOperation(path: string): boolean {
+export function isRetiredFolderExchange(path: string): boolean {
   let normalized = path.split('?')[0].replace(/\/+$/, '');
   for (let depth = 0; depth < 3; depth++) {
-    if (/^\/(?:remote-access\/api\/)?agents\/[^/]+\/folder-sync\/exchange$/i.test(normalized)) return true;
+    if (/^\/(?:remote-access\/api\/)?(?:agents\/[^/]+\/folder-sync|folder-sync\/groups\/[^/]+)\/exchange$/i.test(normalized)) return true;
     try { const decoded = decodeURIComponent(normalized); if (decoded === normalized) break; normalized = decoded; }
     catch { break; }
   }
   return false;
-}
-
-/** Keep the gateway alive for the sync client's existing 60-second exchange.
- * Initial inventory and queued filesystem work can exceed the ordinary deadline.
- */
-export function folderSyncExchangeTimeoutMs(method: string, path: string, fallback: number): number {
-  return method.toUpperCase() === 'POST' && isPrivateFolderSyncOperation(path) ? 75_000 : fallback;
 }

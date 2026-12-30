@@ -112,7 +112,7 @@ async function startOrange({ packageDirectory, state, manifest, bindings, notifi
     const bootstrapDeniedMarker = '[remote-auth] Device bootstrap denied ';
     const peerDeniedMarker = '[remote-auth] Signed peer request denied ';
     const peerPaths = new Set(['/remote-access/api/auth', '/remote-access/api/folder-sync/catalog',
-      '/remote-access/api/models/provider-accounts/sync', '/remote-access/api/ssh/stream',
+      '/remote-access/api/models/provider-accounts/sync',
       '/remote-access/api/ssh/open', '/remote-access/api/ssh/close']);
     output.on('line', line => {
       if (bindings.ENVIRONMENT === 'staging' && line.startsWith(peerDeniedMarker)) {

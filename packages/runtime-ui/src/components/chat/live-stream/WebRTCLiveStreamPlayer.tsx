@@ -158,6 +158,7 @@ type WebRTCLiveStreamPlayerProps = {
   onAudioPlaybackBlocked?: () => void;
   webRtcBootstrapping: boolean;
   webRtcUnavailableMessage?: string | null;
+  showNetworkHelp?: boolean;
   webRtcVideoRef: RefObject<HTMLVideoElement | null>;
   onLoadedMetadata: () => void;
   onRenderableVideo?: () => void;
@@ -382,6 +383,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onAudioPlaybackBlocked,
   webRtcBootstrapping,
   webRtcUnavailableMessage,
+  showNetworkHelp = false,
   webRtcVideoRef,
   onLoadedMetadata,
   onRenderableVideo,
@@ -1734,8 +1736,31 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       {!webRtcUnavailableMessage && !showPreservedDecodedFrame ? (
         <Loader2 className="h-6 w-6 animate-spin" aria-hidden />
       ) : null}
-      <span role="status" className="text-xs">{webRtcUnavailableMessage || connectingStatusText}</span>
-      {(webRtcUnavailableMessage || slowConnection) && onRetryConnection ? (
+      {showNetworkHelp ? (
+        <div
+          className="pointer-events-auto max-h-[min(55dvh,16rem)] min-w-0 max-w-sm overflow-y-auto overscroll-contain text-left text-xs leading-5"
+          data-dock-action="true"
+          onPointerDown={event => event.stopPropagation()}
+          onMouseDown={event => event.stopPropagation()}
+          onTouchStart={event => event.stopPropagation()}
+          onTouchMove={event => event.stopPropagation()}
+          onWheel={event => event.stopPropagation()}
+          onClick={event => event.stopPropagation()}
+        >
+          <p role="status">Your firewall or network may be blocking the direct connection. Retrying automatically.</p>
+          <details>
+            <summary className="cursor-pointer py-1 font-medium text-white underline underline-offset-2">How to allow Aglit</summary>
+            <p>Try the same trusted Wi-Fi on both devices. On the computer you want to reach, allow the installed Aglit app.</p>
+            <p className="mt-2"><strong>Mac</strong> · System Settings → Network → Firewall → Options. Click +, add Aglit and allow incoming connections.</p>
+            <p className="mt-2"><strong>Windows</strong> · Windows Security → Firewall &amp; network protection → Allow an app through firewall → Change settings. Select Aglit or add it under Allow another app. Check Private only.</p>
+            <p className="mt-2"><strong>iPhone or iPad</strong> · Settings → Privacy &amp; Security → Local Network. Turn on Aglit if listed.</p>
+            <p className="mt-2">Keep the firewall on. On a managed network, ask IT to allow direct WebRTC over UDP between these devices.</p>
+          </details>
+        </div>
+      ) : (
+        <span role="status" className="text-xs">{webRtcUnavailableMessage || connectingStatusText}</span>
+      )}
+      {(showNetworkHelp || webRtcUnavailableMessage || slowConnection) && onRetryConnection ? (
         <button
           type="button"
           data-dock-action="true"

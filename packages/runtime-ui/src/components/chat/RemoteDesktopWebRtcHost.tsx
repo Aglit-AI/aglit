@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../api/runtime-api';
-import { getRemoteDesktopInputMaxAgeMs } from './live-stream/cloudflareRealtimeReconnectPolicy';
+import { getRemoteDesktopInputMaxAgeMs } from './live-stream/remoteDesktopInputAge';
 import {
   REMOTE_DESKTOP_MEDIA_PROFILE,
   preferLowLatencyDesktopPublisherCodecs,
@@ -25,10 +25,7 @@ import {
   type WebRtcInputMouseButtonMessage,
   classifyWebRtcCandidatePair,
   createWebRtcPeerConnectionConfiguration,
-  filterWebRtcDesktopIceCandidate,
-  filterWebRtcDesktopIceSdp,
-  readWebRtcDesktopIceAttemptFromOffer,
-  type WebRtcDesktopIceAttempt,
+  directIcePolicy,
   watchWebRtcTailnetPath,
   formatWebRtcDebugPayload,
   getWebRtcSelectedCandidatePairs,
@@ -264,14 +261,6 @@ type ActiveWebRtcHostConnection = {
 
 type SharedWebRtcCapture = SharedDesktopCapture;
 
-type CloudflareWhipPublisher = {
-  peer: RTCPeerConnection;
-  mediaStream: MediaStream;
-  cleanup: (() => void) | null;
-  resourceUrl?: string;
-  lastUsedAt: number;
-};
-
 type HostWebRtcPerfSample = {
   sampledAt: number;
   framesEncoded?: number;
@@ -312,8 +301,7 @@ const HOST_EVENT_HTTP_LONG_POLL_WAIT_MS = 25_000;
 const HOST_EVENT_HTTP_POLL_GAP_MS = 2_000;
 const HOST_EVENT_HTTP_HEARTBEAT_GAP_MS = 5_000;
 // A single desktop/app capture can be viewed from multiple clients. Existing
-// viewers must not be evicted when another viewer joins; longer-term large
-// fanout should move to an SFU/WHEP path instead of host-side peer fanout.
+// Each viewer gets a separate peer connection sharing the same capture.
 const WEBRTC_HOSTS_PER_STREAM_WARN_THRESHOLD = 12;
 const WEBRTC_HOSTS_TOTAL_WARN_THRESHOLD = 24;
 const WEBRTC_VIEWER_HEARTBEAT_STALE_MS = 30_000;
@@ -361,12 +349,8 @@ const WEBRTC_RELIABLE_INPUT_MAX_PENDING = 32;
 const WEBRTC_HELD_DESKTOP_POINTER_IDLE_RELEASE_MS = 5_000;
 const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = WEBRTC_FIRST_ICE_CANDIDATE_TIMEOUT_MS;
 const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 20_000;
-const WEBRTC_FANOUT_PUBLISHER_IDLE_TTL_MS = 10 * 60 * 1000;
 const DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS = 8_000;
 const DESKTOP_WEBRTC_USER_MEDIA_TIMEOUT_MS = 12_000;
-
-// Legacy environment variables cannot re-enable provider-terminated media.
-const getCloudflareWhipPublishUrl = (): string | null => null;
 
 const shouldLogInputDebug = (): boolean =>
   typeof window !== 'undefined' &&
@@ -969,11 +953,7 @@ const stopMediaStreamTracks = (stream: MediaStream | null | undefined): void => 
   }
 };
 
-// Why the sender is capped below the full profile. A relayed route shares the host's
-// own uplink, so it keeps the tight cap. An unstable direct route keeps the full frame
-// rate (frame interval is part of every pointer round trip) and a looser bitrate cap:
-// the transport's own estimate already follows real congestion.
-type DesktopSenderBackoff = false | 'unstable' | 'relay';
+type DesktopSenderBackoff = false | 'unstable';
 const DESKTOP_BACKOFF_BAD_RTT_SWING_SECONDS = 0.1;
 const DESKTOP_BACKOFF_BAD_JITTER_SECONDS = 0.06;
 // Ordinary Wi-Fi swings 40 ms between samples all the time. Back off only when the
@@ -985,14 +965,10 @@ const applyDesktopVideoSenderQualityProfile = async (
   backoff: DesktopSenderBackoff = false,
   reduced = false
 ): Promise<boolean> => {
-  const maxBitrate = backoff === 'relay'
-    ? Math.min(DESKTOP_WEBRTC_MAX_BITRATE_BPS, 2_000_000)
-    : backoff === 'unstable'
+  const maxBitrate = backoff === 'unstable'
       ? Math.min(DESKTOP_WEBRTC_MAX_BITRATE_BPS, 4_000_000)
       : DESKTOP_WEBRTC_MAX_BITRATE_BPS;
-  const maxFramerate = backoff === 'relay'
-    ? Math.min(DESKTOP_WEBRTC_TARGET_FPS, 24)
-    : DESKTOP_WEBRTC_TARGET_FPS;
+  const maxFramerate = DESKTOP_WEBRTC_TARGET_FPS;
   const updates: Promise<boolean>[] = [];
   for (const sender of peer.getSenders()) {
     if (sender.track?.kind !== 'video') {
@@ -1760,7 +1736,6 @@ export function RemoteDesktopWebRtcHostProvider({
   const captureRegistryRef = useRef(new DesktopCaptureRegistry());
   const sharedCapturesRef = useRef(captureRegistryRef.current.entries);
   const sharedCaptureIdleTimersRef = useRef<Map<string, number>>(new Map());
-  const cloudflareWhipPublishersRef = useRef<Map<string, CloudflareWhipPublisher>>(new Map());
   const hostTokenRef = useRef(0);
   const discoverySinceRef = useRef(0);
   const pendingSessionPollTimerRef = useRef<number | null>(null);
@@ -1920,102 +1895,6 @@ export function RemoteDesktopWebRtcHostProvider({
       }
     },
     []
-  );
-
-  const stopCloudflareWhipPublisher = useCallback((captureKey: string) => {
-    const publisher = cloudflareWhipPublishersRef.current.get(captureKey);
-    if (!publisher) {
-      return;
-    }
-    cloudflareWhipPublishersRef.current.delete(captureKey);
-    try {
-      publisher.peer.close();
-    } catch {
-      // ignore cleanup races
-    }
-    if (publisher.resourceUrl) {
-      void fetch(publisher.resourceUrl, { method: 'DELETE' }).catch(() => {});
-    }
-    if (publisher.cleanup) {
-      try { publisher.cleanup(); } catch { /* Preserve other owners and finish teardown. */ }
-    } else {
-      for (const track of publisher.mediaStream.getTracks()) {
-        try { track.stop(); } catch { /* Close every unshared track. */ }
-      }
-    }
-  }, []);
-
-  const reapIdleCloudflareWhipPublishers = useCallback(() => {
-    const now = Date.now();
-    for (const [captureKey, publisher] of cloudflareWhipPublishersRef.current) {
-      if (now - publisher.lastUsedAt > WEBRTC_FANOUT_PUBLISHER_IDLE_TTL_MS) {
-        stopCloudflareWhipPublisher(captureKey);
-      }
-    }
-  }, [stopCloudflareWhipPublisher]);
-
-  const ensureCloudflareWhipPublisher = useCallback(
-    async (
-      captureKey: string,
-      mediaStream: MediaStream,
-      cleanup: (() => void) | null
-    ): Promise<boolean> => {
-      const publishUrl = getCloudflareWhipPublishUrl();
-      if (!publishUrl) {
-        return false;
-      }
-      const existing = cloudflareWhipPublishersRef.current.get(captureKey);
-      if (
-        existing &&
-        existing.peer.connectionState !== 'failed' &&
-        existing.peer.connectionState !== 'closed'
-      ) {
-        existing.lastUsedAt = Date.now();
-        // This request borrowed its own lease; the existing publisher already
-        // retains its original one and does not adopt another acquisition.
-        cleanup?.();
-        reapIdleCloudflareWhipPublishers();
-        return true;
-      }
-      if (existing) {
-        stopCloudflareWhipPublisher(captureKey);
-      }
-
-      const peer = new RTCPeerConnection({ iceServers: [] });
-      for (const track of mediaStream.getTracks()) {
-        peer.addTrack(track, mediaStream);
-      }
-      const offer = await peer.createOffer();
-      await peer.setLocalDescription(offer);
-      await waitForIceGatheringComplete(peer, {
-        timeoutMs: WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS,
-        resolveOnFirstCandidate: true,
-        sessionId: sessionIdRef.current ?? REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
-        streamId: captureKey,
-        webrtcSessionId: `fanout:${captureKey}`,
-      });
-      const response = await fetch(publishUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/sdp', accept: 'application/sdp' },
-        body: peer.localDescription?.sdp ?? offer.sdp ?? '',
-      });
-      if (!response.ok) {
-        peer.close();
-        throw new Error(`Cloudflare WHIP publish failed with HTTP ${response.status}`);
-      }
-      const answerSdp = await response.text();
-      await peer.setRemoteDescription({ type: 'answer', sdp: answerSdp });
-      cloudflareWhipPublishersRef.current.set(captureKey, {
-        peer,
-        mediaStream,
-        cleanup,
-        resourceUrl: response.headers.get('location') ?? undefined,
-        lastUsedAt: Date.now(),
-      });
-      reapIdleCloudflareWhipPublishers();
-      return true;
-    },
-    [reapIdleCloudflareWhipPublishers, stopCloudflareWhipPublisher]
   );
 
   const teardownSharedCapture = useCallback((capture: SharedWebRtcCapture) => {
@@ -3309,32 +3188,6 @@ export function RemoteDesktopWebRtcHostProvider({
               : 'Sound is unavailable. Enable Aglit in System Settings > Privacy & Security > Screen & System Audio Recording, then reconnect the stream.',
           });
         }
-        if (normalizedRequest.fanoutOnly === true) {
-          const published = await ensureCloudflareWhipPublisher(
-            captureKey,
-            displayStream,
-            mediaCleanup
-          );
-          if (!published) {
-            throw new Error('Cloudflare Stream fanout is not configured for this host');
-          }
-          const invoke = getElectronInvoke();
-          if (invoke) {
-            void invoke('remote-desktop:webrtc-host-ready', {
-              webrtcSessionId: request.webrtcSessionId,
-              success: true,
-            }).catch(() => {});
-          }
-          startingHostSessionIdsRef.current.delete(request.webrtcSessionId);
-          logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Cloudflare WHIP fanout publisher ready', {
-            sessionId: currentSessionId,
-            streamId: request.streamId,
-            captureKey,
-            webrtcSessionId: request.webrtcSessionId,
-          });
-          return true;
-        }
-
         const tailnetOnly = request.tailnetOnly === true;
         const iceServers = tailnetOnly ? [] : normalizeWebRtcIceServers(request.iceServers);
         logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Creating host peer connection', {
@@ -3745,7 +3598,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           while (pendingViewerIceCandidates.length > 0) {
             const pendingCandidate = pendingViewerIceCandidates.shift();
-            const candidate = pendingCandidate ? applyIceCandidatePolicy(pendingCandidate, 'viewer') : null;
+            const candidate = pendingCandidate ? applyIceCandidatePolicy(pendingCandidate) : null;
             if (!candidate) {
               continue;
             }
@@ -4103,12 +3956,51 @@ export function RemoteDesktopWebRtcHostProvider({
               request.webrtcSessionId, parsed as Record<string, unknown>,
               request.chatSessionId && request.employeeId
                 ? JSON.stringify([request.employeeId, request.chatSessionId]) : undefined)) return;
+            if (parsed && typeof parsed === 'object' && 'type' in parsed && parsed.type === 'desktopDataRequest') {
+              if (channel.label !== WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL || watchOnly ||
+                  request.registeredDeviceId || !activeEmployeeId || !('payload' in parsed) ||
+                  !('requestId' in parsed) || typeof parsed.requestId !== 'string' ||
+                  parsed.requestId.length !== 36 || !collaborationRoom?.hasControl(request.webrtcSessionId)) return;
+              const { requestId, payload } = parsed;
+              const reply = (ok: boolean, text = '') => {
+                if (!isCurrentHost() || connection.inputQueueClosed || channel.readyState !== 'open' ||
+                    !collaborationRoom.hasControl(request.webrtcSessionId) || (tailnetGuard && !tailnetGuard.refresh())) return;
+                try { channel.send(JSON.stringify({ type: 'desktopDataReply', requestId, ok, text })); }
+                catch { /* The viewer treats a missing acknowledgement as failure. */ }
+              };
+              if (!payload || typeof payload !== 'object' || !('type' in payload)) return reply(false);
+              const sessionId = request.chatSessionId || currentSessionId;
+              if (payload.type === 'readDesktopClipboard' && (request.streamType ?? 'desktop') === 'desktop' &&
+                  'webrtcSessionId' in payload && payload.webrtcSessionId === request.webrtcSessionId) {
+                void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_CLIPBOARD, {
+                  input: { sessionId, employeeId: activeEmployeeId }, query: { employeeId: activeEmployeeId },
+                }).then(response => {
+                  const text = (response as { text?: unknown })?.text;
+                  if (typeof text === 'string' && new TextEncoder().encode(JSON.stringify(text)).length <= 60000)
+                    reply(true, text);
+                  else reply(false);
+                }).catch(() => reply(false));
+                return;
+              }
+              if (payload.type !== 'fileDropChunkV1' || !('target' in payload) || !payload.target ||
+                  typeof payload.target !== 'object' ||
+                  !isWebRtcInputTargetForRequest(payload.target as WebRtcInputMessage['target'], request, currentSessionId))
+                return reply(false);
+              // Only the host calls its local dispatcher. It revalidates the session and
+              // reserves space before accepting each chunk, including the final write.
+              const body: Record<string, unknown> & { repeat?: number } = { ...payload, employeeId: activeEmployeeId };
+              void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
+                input: { sessionId, body },
+              }).then(response => reply((response as { accepted?: boolean })?.accepted === true))
+                .catch(() => reply(false));
+              return;
+            }
             if (!isWebRtcInputMessage(parsed)) {
               console.warn(
                 '[RemoteDesktopWebRtcHost] Ignoring invalid input data channel message',
                 {
                   label: channel.label,
-                  parsed,
+                  // Do not log input content.
                 }
               );
               return;
@@ -4281,7 +4173,7 @@ export function RemoteDesktopWebRtcHostProvider({
             // Preserve the final pointer position before ordered button/key boundaries while
             // still allowing intermediate move/drag samples to be coalesced and dropped.
             if (!nativeDesktop) flushPendingMoveInput(connection);
-            // Chunk transfers use the authenticated HTTP lane only. Never reinterpret
+            // Only acknowledged requests carry chunks. Never reinterpret
             // versioned events or an older viewer's partial fileDrop as a whole file.
             if ((parsed as {type:string}).type === 'fileDropChunkV1' ||
                 parsed.type === 'fileDrop' &&
@@ -4427,13 +4319,8 @@ export function RemoteDesktopWebRtcHostProvider({
         void refreshQuality();
 
         const preferDirectDesktop = (request.streamType ?? 'desktop') === 'desktop';
-        let iceAttempt: WebRtcDesktopIceAttempt | null = tailnetOnly ? 'tailnet' : null;
-        const applyIceCandidatePolicy = (candidate: RTCIceCandidateInit, side: 'viewer' | 'host') => {
-          if (iceAttempt) return filterWebRtcDesktopIceCandidate(candidate.candidate ?? '', iceAttempt, side) ? candidate : null;
-          return candidate;
-        };
-        const applyIceSdpPolicy = (sdp: string, side: 'viewer' | 'host') => iceAttempt
-          ? filterWebRtcDesktopIceSdp(sdp, iceAttempt, side) : sdp;
+        const iceAttempt = tailnetOnly ? 'tailnet' : 'direct-udp';
+        const { applyIceCandidatePolicy, applyIceSdpPolicy } = directIcePolicy(tailnetOnly);
         if (preferDirectDesktop) {
           let backoff: DesktopSenderBackoff = false;
           let stableSamples = 0;
@@ -4476,9 +4363,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 jitter >= DESKTOP_BACKOFF_BAD_JITTER_SECONDS;
               badSamples = badSample ? badSamples + 1 : 0;
               stableSamples = badSample ? 0 : stableSamples + 1;
-              const nextBackoff: DesktopSenderBackoff = route === 'host-relay'
-                ? 'relay'
-                : badSamples >= DESKTOP_BACKOFF_BAD_SAMPLES
+              const nextBackoff: DesktopSenderBackoff = badSamples >= DESKTOP_BACKOFF_BAD_SAMPLES
                   ? 'unstable'
                   // Stay backed off until the route has been quiet for four samples.
                   : backoff === 'unstable' && stableSamples < 4 ? 'unstable' : false;
@@ -4512,7 +4397,7 @@ export function RemoteDesktopWebRtcHostProvider({
             return;
           }
           const rawCandidate = event.candidate.toJSON();
-          const candidate = applyIceCandidatePolicy(rawCandidate, 'host');
+          const candidate = applyIceCandidatePolicy(rawCandidate);
           if (!candidate) return;
           hostCandidateCount += 1;
           logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Emitting host ICE candidate', {
@@ -4637,6 +4522,9 @@ export function RemoteDesktopWebRtcHostProvider({
             if (
               eventsPayload?.session?.hasAnswer === true &&
               viewerHeartbeatAgeMs != null &&
+              // A slow signaling poll can outlast the heartbeat without interrupting media.
+              // Connected peers remain subject to server-side expiry and revocation.
+              peer.connectionState !== 'connected' &&
               viewerHeartbeatAgeMs > WEBRTC_VIEWER_HEARTBEAT_STALE_MS
             ) {
               console.warn('[RemoteDesktopWebRtcHost] Closing host for stale viewer heartbeat', {
@@ -4668,14 +4556,9 @@ export function RemoteDesktopWebRtcHostProvider({
                 const offerReceivedAt = answerStartedAt;
                 const answerSdp = await withHostOperationTimeout(
                   (async () => {
-                    const offer = readWebRtcDesktopIceAttemptFromOffer(String(event.payload.sdp));
-                    if (!tailnetOnly && preferDirectDesktop) {
-                      iceAttempt = offer.attempt;
-                      if (iceAttempt === 'tailnet') peer.setConfiguration({ ...peer.getConfiguration(), iceServers: [] });
-                    }
                     await peer.setRemoteDescription({
                       type: 'offer',
-                      sdp: applyIceSdpPolicy(offer.sdp, 'viewer'),
+                      sdp: applyIceSdpPolicy(String(event.payload.sdp)),
                     });
                     await flushPendingViewerIceCandidates();
                     for (const transceiver of peer.getTransceivers()) {
@@ -4706,7 +4589,7 @@ export function RemoteDesktopWebRtcHostProvider({
                       webrtcSessionId: request.webrtcSessionId,
                     });
                     const localAnswerSdp = peer.localDescription?.sdp ?? answer.sdp ?? '';
-                    return applyIceSdpPolicy(localAnswerSdp, 'host');
+                    return applyIceSdpPolicy(localAnswerSdp);
                   })(),
                   WEBRTC_HOST_ANSWER_TIMEOUT_MS,
                   'Timed out creating WebRTC host answer'
@@ -4751,7 +4634,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 });
               } else if (event?.type === 'ice' && event?.payload?.candidate) {
                 const rawCandidate = event.payload.candidate as RTCIceCandidateInit;
-                const candidate = applyIceCandidatePolicy(rawCandidate, 'viewer');
+                const candidate = applyIceCandidatePolicy(rawCandidate);
                 if (!candidate) continue;
                 viewerCandidateCount += 1;
                 logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Applying viewer ICE candidate', {
@@ -4908,7 +4791,6 @@ export function RemoteDesktopWebRtcHostProvider({
       flushPendingTypeInput,
       markHostSessionClosed,
       recordFanoutHostConnectionPressure,
-      ensureCloudflareWhipPublisher,
       releaseSharedCapture,
       scheduleMoveDispatch,
       scheduleScrollInputFlush,
@@ -5254,15 +5136,12 @@ export function RemoteDesktopWebRtcHostProvider({
   useEffect(() => {
     return () => {
       cleanupPeer();
-      for (const captureKey of Array.from(cloudflareWhipPublishersRef.current.keys())) {
-        stopCloudflareWhipPublisher(captureKey);
-      }
       stopPendingSessionPolling();
       for (const timer of sharedCaptureIdleTimersRef.current.values()) window.clearTimeout(timer);
       sharedCaptureIdleTimersRef.current.clear();
       captureRegistryRef.current.dispose();
     };
-  }, [cleanupPeer, stopCloudflareWhipPublisher, stopPendingSessionPolling]);
+  }, [cleanupPeer, stopPendingSessionPolling]);
 
   useEffect(() => {
     if (typeof document === 'undefined') {

@@ -1,10 +1,10 @@
 import type { WebRtcFileDropChunkV1, WebRtcInputMessage } from '@aglit-ai/types/device-control';
 
-// HTTP-only transfer assembly after the original viewer/target authorization.
+// Direct transfer assembly after the original viewer/target authorization.
 // Retained decoded buffers are reserved up front, including while final dispatch runs.
-const CHUNK_BYTES = 1024 * 1024;
-const MAX_BYTES = 16 * CHUNK_BYTES;
-const MAX_RESERVED_BYTES = 32 * CHUNK_BYTES;
+const CHUNK_BYTES = 32 * 1024;
+const MAX_BYTES = 16 * 1024 * 1024;
+const MAX_RESERVED_BYTES = 32 * 1024 * 1024;
 const TTL_MS = 120_000;
 const IDLE_MS = 30_000;
 type FileDrop = Extract<WebRtcInputMessage, { type: 'fileDrop' }>;
@@ -51,7 +51,7 @@ export function acceptFileDropChunk(
   };
   const m = message;
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(m.transferId) ||
-      !Number.isSafeInteger(m.size) || m.size <= 48 * 1024 || m.size > MAX_BYTES ||
+      !Number.isSafeInteger(m.size) || m.size <= CHUNK_BYTES || m.size > MAX_BYTES ||
       !Number.isInteger(m.chunkCount) || m.chunkCount !== Math.ceil(m.size / CHUNK_BYTES) ||
       !Number.isInteger(m.chunkIndex) || m.chunkIndex < 0 || m.chunkIndex >= m.chunkCount ||
       typeof m.name !== 'string' || !m.name || m.name.length > 200 ||

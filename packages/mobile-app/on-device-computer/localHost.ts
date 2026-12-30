@@ -212,7 +212,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     createPublisher: options => {
       const current = surface;
       if (!current) throw new Error('Wait for the mini desktop to finish layout');
-      return createMobileForegroundPublisher({ ...options, source: 'view-render', viewTag: current.tag, configuration: { iceServers: [] },
+      return createMobileForegroundPublisher({ ...options, source: 'view-render', viewTag: current.tag,
         onInputRejected: report ? reason => report({ operationId: 'desktopInput:rejected', status: 400, error: reason }) : undefined,
         async onInput(input, signal) { const target = surface; if (!target || target.tag !== current.tag) throw new Error('Desktop surface changed'); const handled = await target.input(input, signal); if (input.type !== 'move') report?.({ operationId: 'desktopInput:' + input.type, status: handled ? 200 : 400 }); },
       });
