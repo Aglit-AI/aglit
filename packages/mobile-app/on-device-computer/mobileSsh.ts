@@ -10,7 +10,10 @@ import {
 import { mobileDeviceIdentityStorageKey } from '../utils/mobileDeviceIdentity';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
 
-const directConnectionHelp = 'Your firewall or network may be blocking the direct connection. Try the same trusted Wi-Fi. On Mac, open System Settings → Network → Firewall → Options, add Aglit and allow incoming connections. On Windows, open Windows Security → Firewall & network protection → Allow an app through firewall → Change settings, then allow Aglit on Private networks only.';
+const directConnectionHelp = 'Direct connection blocked or unreachable. Try the same trusted Wi-Fi. ' +
+  (Platform.OS === 'ios' ? 'On this device, open Settings → Apps → Aglit → Local Network and turn it on for the installed app. ' : '') +
+  'On Mac, enable Aglit in Privacy & Security → Local Network and allow incoming connections in Network → Firewall → Options. ' +
+  'On Windows, use Windows Security → Firewall & network protection → Allow an app through firewall. Allow Aglit on private networks only.';
 
 function streamKey() {
   const hex = (bytes: Uint8Array) => Array.from(bytes, n => n.toString(16).padStart(2,'0')).join('');

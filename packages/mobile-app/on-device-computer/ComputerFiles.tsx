@@ -104,9 +104,13 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
   return <View style={[s.flex, { padding: 16, gap: 12 }]}>
     <View style={[s.row, s.spread]}>
       <Text selectable numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={selected ?? path} style={[s.small, s.flex]}>{selected ?? path}</Text>
-      <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={s.link} onPress={() => { if (selected) void closeFile(); else if (path !== '/') setPath(resolveWorkspacePath('..', path)); }}><Text style={s.linkText}>{selected ? 'Close file' : 'Up'}</Text></InputPressable>
+      <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={s.link} onPress={() => { if (selected) void closeFile(); else if (path !== '/') { setError(''); setStatus(''); setPath(resolveWorkspacePath('..', path)); } }}><Text style={s.linkText}>{selected ? 'Close file' : 'Up'}</Text></InputPressable>
     </View>
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
+    {!!error && !selected && isSyncedFilePath(path) && <InputPressable inputVisible={active} accessibilityRole="button"
+      disabled={busy} style={s.link} onPress={() => { setError(''); void refresh(); }}>
+      <Text style={s.linkText}>Reload folder</Text>
+    </InputPressable>}
     {!!status && <Text style={s.success}>{status}</Text>}
     {selected ? <>
       {selectedPhoto ? <View style={[s.flex, { justifyContent: 'center', alignItems: 'center' }]}><Text numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={decodeURIComponent(selected.split('/').pop()!)} style={[s.heading, { maxWidth: '100%' }]}>{decodeURIComponent(selected.split('/').pop()!)}</Text><Text style={s.small}>Photo</Text></View> : <View style={s.flex}>
