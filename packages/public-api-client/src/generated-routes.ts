@@ -168,6 +168,9 @@ export interface GeneratedPublicApiRoutes {
   "isolated"?: boolean;
 }[];
   "isolated"?: boolean;
+  "slotContract"?: string;
+  "slotEnvironment"?: string;
+  "slotActions"?: string[];
   "temporary"?: boolean;
   "checkOtherRuns"?: boolean;
   "teamMaxConcurrency"?: number;

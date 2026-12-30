@@ -82,6 +82,21 @@ async function request(storage: FileStorageManager, group: Group,
   const {concurrencyTeamId:teamId, teamConcurrencyId, employeeConcurrencyId, concurrencyEmployeeId:employeeId} = group;
   if (await requireConfiguredTeamId(storage) !== teamId) throw Error('Task concurrency team changed');
   const client = await slotClient(storage);
+  if (operation.action === 'lend_isolation' || operation.action === 'restore_isolation') {
+    const origin = new URL(getAppBaseUrl()).origin;
+    const probe = await client.invoke('/companies/teams/:teamId/task-slots',
+      {teamId,action:'list',explicitLimits:true},{signal:AbortSignal.timeout(10000)});
+    if (!Array.isArray(probe.groups) || probe.slotContract !== 'aglit.task-slots/2' ||
+        !probe.slotEnvironment || !probe.slotActions?.includes('lend_isolation') ||
+        !probe.slotActions.includes('restore_isolation') ||
+        (origin === 'https://staging.aglit.ai' && probe.slotEnvironment !== 'staging') ||
+        new URL(getAppBaseUrl()).origin !== origin || await requireConfiguredTeamId(storage) !== teamId) {
+      const code = 'TASK_SLOT_CONTRACT_UNAVAILABLE';
+      throw Object.assign(Error(code + ': ' + operation.action + ' blocked at ' + origin +
+        '. Verify the deployed task slot API and refresh the client. Keep capacity at zero.'),
+        {code,action:operation.action,origin,contract:probe.slotContract ?? null});
+    }
+  }
   // Keep ordinary claims compatible with the previous API during rollout.
   // An isolated group rejects unbound claims atomically. Only the selected
   // employee may then present the durable selector with the very same permit.
