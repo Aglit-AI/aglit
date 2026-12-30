@@ -233,13 +233,13 @@ async function start() {
   let engine;
   // Dev's store registers its first runner while the engine's caches are cold; the
   // default 5 s command deadline refused it on every start and crash-looped Dev.
-  // The block cache default is sized for Staging and grew to 1 GB here, twice Dev's whole
-  // store. The index and filter cache keeps its default: a small one re-reads whole files.
+  // Use the engine's RAM-scaled cache. The Dev store has grown beyond 1 GiB.
+  // A fixed 256 MiB cache repeatedly evicted blocks during cold registration.
   // Each worker renewal walks every worker version this store has ever seen (see
   // devWorkerVersion), so renew every 5 s; two may be missed before the 15 s expiry.
   try {
     engine = await startEngine({ directory: engineDirectory, engineBinary, commandTimeoutMs: 30000,
-      blockCacheBytes: 256 * 1024 ** 2, nodePingIntervalMs: 5000 });
+      nodePingIntervalMs: 5000 });
   }
   catch (error) {
     await apns?.stop();
@@ -247,7 +247,10 @@ async function start() {
     for (const file of runtimeEnvFiles) fs.rmSync(file, {force: true});
     throw error;
   }
+  // The migration runner registers with the same engine as the API. Keep
+  // both on one stable version across startup retries and source reloads.
   const engineEnv = {
+    RIVET_NODE_VERSION: String(devWorkerVersion(state)),
     PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH,
     HOME: project, DO_NOT_TRACK: '1',
     RIVET_ENDPOINT: engine.localEndpoint, RIVET_TOKEN: fs.readFileSync(engine.tokenFile, 'utf8').trim(),
@@ -281,7 +284,6 @@ async function start() {
   const backends = new Set();
   let current, replacing, pending, cleaning, front;
   let shuttingDown = false, stopReason = 'unexpected_exit', exitCode = 1, checkingHealth = false;
-  const nodeVersion = devWorkerVersion(state);
   let waiters = [];
   const logHealth = (level, event, fields = {}, backend = current) => console[level]('[dev-api-health] ' + JSON.stringify({
     event, at: new Date().toISOString(), supervisorPid: process.pid, workerPid: backend?.child.pid,
@@ -318,8 +320,7 @@ async function start() {
       {cwd: project, env: {...engineEnv,
         // Node 22's hook-based context propagation gets expensive with many live actors.
         ...(process.allowedNodeEnvironmentFlags.has('--experimental-async-context-frame')
-          ? {NODE_OPTIONS: '--experimental-async-context-frame'} : {}),
-        RIVET_NODE_VERSION: String(nodeVersion)},
+          ? {NODE_OPTIONS: '--experimental-async-context-frame'} : {})},
         stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform === 'darwin'});
     const backend = {child, port: undefined, startedAt: performance.now(), sockets: new Set(), exited: false, stderrTail: '',
       health: createPrivateDevApiHealthPolicy(), memory: createPrivateDevApiMemoryBudget(), ready: false,

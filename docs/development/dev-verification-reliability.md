@@ -63,3 +63,9 @@ Ship 1 now, since it removes the outage class with no security surface. Then do 
 (`kill -USR2 $(pgrep -f 'start-private-dev-api.cjs$')`), not with `launchctl kickstart -k`, which drops every surface.
 Adopt native/API source into the original Dev app, or recover it, with
 `scripts/dev/reload-private-dev-runtime.sh` (add `--restart` if the in-place reload is refused).
+
+## Dev worker registration recovery on Agle, 2026-12-30
+
+Rivet 3.1.1 accepted engine health requests while the OpenOrange 1.0.3 D1 runner repeatedly failed with `serverful envoy startup timed out`. Longer deadlines and retries alone did not restore registration. On Agle the private API LaunchAgent now sets `RIVET_ENGINE_BINARY` to the installed 3.1.3 engine under `~/.aglit-ai/development/private-dev-api/rivet-engine-3.1.3`. Preserve this override when regenerating the LaunchAgent. It applies only to Dev.
+
+Before changing engine versions, stop Dev cleanly, keep a consistent private backup of both `log` and `objects`, and verify the installed worker on a separate copy using fresh loopback ports and credentials. On Agle the isolated runner served HTTP 200. After startup, verify the public Dev health route and switch between two live desktops on a signed-in phone. The engine health route alone misses registration failures.
