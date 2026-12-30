@@ -1,7 +1,7 @@
 import type { LiveStream } from '@aglit-ai/types';
 
 /** Open the owning computer, retaining the clicked target only for the focus action. */
-export function desktopStreamForTarget(target: LiveStream, desktop?: LiveStream | null): LiveStream {
+export function desktopStreamForTarget(target: Pick<LiveStream, 'sessionId' | 'employeeId'>, desktop?: LiveStream | null): LiveStream {
   if (isHostDesktopStream(desktop) && desktop.sessionId === target.sessionId &&
       desktop.employeeId === target.employeeId) return { ...desktop, status: 'running', displayId: desktop.displayId ?? 1 };
   return {

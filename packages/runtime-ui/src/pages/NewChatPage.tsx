@@ -516,12 +516,12 @@ const buildDesktopPlaceholder = (
   surface: DesktopPendingStream, sessionId: string, employeeId: string,
   overrides: Partial<LiveStream> = {}
 ): LiveStream => {
-  const now = Date.now();
-  return {streamId: 'initial-desktop', displayName: surface.displayName, alias: 'desktop',
-    appId: WELL_KNOWN_APP_IDS.DESKTOP, appName: 'Desktop', appIcon: null,
-    windowId: 'initial-desktop', windowName: 'Desktop', sessionId, employeeId,
-    timestamp: now, createdAt: now, updatedAt: now, status: 'running', type: 'desktop',
-    frames: [], annotations: [], ...overrides} as LiveStream;
+  // Use the same primary display for the video lease and the input target.
+  const desktop = desktopStreamForTarget({ sessionId, employeeId });
+  return {
+    ...desktop, displayName: surface.displayName, alias: 'desktop', appIcon: null,
+    createdAt: desktop.timestamp, updatedAt: desktop.timestamp, ...overrides,
+  };
 };
 
 const isTerminalLiveStream = (stream: LiveStream): boolean => {
