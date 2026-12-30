@@ -85,6 +85,15 @@ nativeSelection.withNativeSelection(root,()=>{
 });
 process.stdout.write(JSON.stringify({root,profile,ports:receipt.ports,entry,runtimeRoot:runtime.runtimeRoot,resourcesRoot:runtime.resourcesRoot,cliEnvironment:{NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root}},null,2)+'\n');
 if(!values['prepare-only']) void (async()=>{
+ // Build from this checkout so a fresh Dev install can accept paired streams.
+ // A missing toolchain must not prevent unrelated account recovery.
+ if (['darwin','win32'].includes(process.platform)) {
+  try {
+   require('../../packages/desktop-app/scripts/build-wireguard.cjs').buildWireGuard(process.platform,process.arch);
+  } catch {
+   console.warn('[dev] WireGuard helper build failed. Check Go and rebuild before using paired SSH or project streams.');
+  }
+ }
  const privateTransport = await require('./computer-use-private-transport.cjs').ensurePrivateDevelopmentTransport({receipt, origin:tailscaleOrigin, env});
  if(privateTransport)console.log('[dev] Private remote-access route verified: '+privateTransport.origin);
  if(process.platform==='win32'&&!env.AGLIT_WINDOWS_INPUT_HELPER_PATH){

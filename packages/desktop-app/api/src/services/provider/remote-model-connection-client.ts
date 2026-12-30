@@ -5,7 +5,7 @@ import path from 'node:path';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { PathManager } from '../../utils/path-manager';
 import { createBearerAuthHeaders } from '../../utils/public-api-client';
-import { createECDH, createHash, createPrivateKey, createPublicKey, type KeyObject, randomBytes, randomUUID, sign, verify } from 'node:crypto';
+import { createECDH, createHash, createPrivateKey, createPublicKey, type KeyObject, randomBytes, randomUUID, sign } from 'node:crypto';
 import { verifyDeviceIdentityProof } from '@aglit-ai/crypto/device-identity';
 import { startDevicePairingClient, verifyDevicePairingConfirmation } from '@aglit-ai/crypto/remote-device-pairing';
 import { prepareEncryptedRemoteSessionRequest, prepareSignedRemoteSessionRequest, deriveRemoteSessionAesKeyFromEcdh, decryptRemoteSessionPayload, isRemoteSessionEncryptedPayload } from '@aglit-ai/crypto/remote-session-crypto';
@@ -18,7 +18,6 @@ import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/provide
 import { remoteRequestProofData } from '@aglit-ai/crypto/request-proof';
 import type { PeerRoute } from '../remote/peer-stream-network';
 import { selectPeerStream } from '../remote/peer-stream-client';
-import { verifiedStreamOrigin } from '@aglit-ai/runtime-api/provider/ssh-access';
 import { connectPrivateSshStream } from '../remote/private-ssh-stream';
 import { prepareNativeRuntimeOperation } from '../devices/native-runtime-operation';
 
@@ -550,14 +549,8 @@ export function requestRemoteModel(deps: Parameters<typeof requestPrivateDevice>
 
 /** Bootstrap and host-key exchange remain on the authenticated encrypted HTTP
  * channel. Only standard SSH ciphertext travels on this one-use signed stream. */
-export async function preparePrivateSshWebSocket(deps: Parameters<typeof requestPrivateDevice>[0], tunnelId: string, privateStream: unknown, peerRoute?: PeerRoute) {
+export async function preparePrivateSshWebSocket(deps: Parameters<typeof requestPrivateDevice>[0], tunnelId: string, secret: string, peerRoute?: PeerRoute) {
   if (!/^[a-f0-9-]{36}$/.test(tunnelId)) throw Error('Invalid SSH stream');
-  const peer = await selectPeerStream(peerRoute);
-  const direct = peer?.origin ?? await verifiedStreamOrigin(privateStream, randomBytes(32).toString('base64url'), (key, data, proof) => {
-    const der = Buffer.from(key, 'base64');
-    return createHash('sha256').update(der).digest('hex') === deps.endpoint.identity_fingerprint &&
-      verify('RSA-SHA256', Buffer.from(data), createPublicKey({key: der, format: 'der', type: 'spki'}), Buffer.from(proof, 'base64'));
-  });
   const owner = await deps.identity(); await deps.assertDevice(deps.endpoint.device_id);
   const origin = new URL(deps.origin);
   if (origin.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && origin.protocol === 'http:' && origin.hostname === '127.0.0.1')) throw Error('Secure Aglit origin required');
@@ -565,7 +558,8 @@ export async function preparePrivateSshWebSocket(deps: Parameters<typeof request
   const client = clients.get(privateDeviceClientKey(origin, deps.endpoint, Boolean(recovery ?? approved)));
   const identity = await readRemoteDeviceIdentity(PathManager.getUserDataPath());
   if (!client?.auth || currentScope !== JSON.stringify([owner.ownerId, owner.email, owner.sessionId ?? '', identity.fingerprint])) throw Error('Verify and prepare the SSH endpoint first');
-  const url = new URL('/remote-access/api' + buildRuntimeApiPath('streamSshTunnel', {}), direct);
+  const peer = await selectPeerStream(peerRoute,secret);
+  const url = new URL('/remote-access/api' + buildRuntimeApiPath('streamSshTunnel', {}), peer.origin);
   url.searchParams.set('deviceId', deps.endpoint.device_id); url.searchParams.set('tunnel_id', tunnelId);
   if (deps.nativeDeviceOnly) url.searchParams.set('projectOnly', '1');
   const nonce = randomUUID(), timestamp = String(Date.now());
@@ -573,9 +567,9 @@ export async function preparePrivateSshWebSocket(deps: Parameters<typeof request
   url.searchParams.set('_v', '2'); url.searchParams.set('_ts', timestamp); url.searchParams.set('_nonce', nonce);
   url.searchParams.set('_sig', sign('RSA-SHA256', Buffer.from(data), client.signing.privateKey).toString('base64'));
   url.protocol = 'wss:';
-  return { url: url.href, certificate: peer?.certificate, headers: { 'X-Aglit-Remote-Session': client.auth.sessionToken } };
+  return { url: url.href, certificate: peer.certificate, headers: { 'X-Aglit-Remote-Session': client.auth.sessionToken } };
 }
 
-export async function openPrivateSshWebSocket(deps: Parameters<typeof requestPrivateDevice>[0], tunnelId: string, privateStream: unknown, peerRoute?: PeerRoute) {
-  return connectPrivateSshStream(await preparePrivateSshWebSocket(deps, tunnelId, privateStream, peerRoute));
+export async function openPrivateSshWebSocket(deps: Parameters<typeof requestPrivateDevice>[0], tunnelId: string, secret: string, peerRoute?: PeerRoute) {
+  return connectPrivateSshStream(await preparePrivateSshWebSocket(deps, tunnelId, secret, peerRoute));
 }

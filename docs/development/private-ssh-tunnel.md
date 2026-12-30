@@ -6,26 +6,33 @@ will interrupt older versions, so qualify and update both endpoints first.
 
 ## Transport and discovery
 
-A successful encrypted open can include two peer routes.
+Both peers generate fresh X25519 keys for each open. The encrypted owner
+channel carries the client public key in `wireguard_key`, and returns the
+source's public key, candidate UDP endpoints and pinned TLS certificate.
+Private keys stay in process memory. The desktop helper receives its local
+configuration over stdin. Keep helper input, session headers and open responses
+out of logs.
 
-* The source opens temporary TLS listeners on specific private IPv4 interfaces.
-  Each accepts only the pending tunnel's WebSocket upgrade. Its certificate and
-  endpoint list travel inside the nonce-bound encrypted response. The native
-  desktop client probes eligible endpoints without credentials, preferring the
-  LAN and allowing an already connected private overlay. It checks the pinned
-  certificate and IP name again when sending the signed upgrade. The listener
-  closes at claim, cancellation or expiry. The OS SSH service and project file
-  server remain private to the host.
-* If the machine already provides a Tailscale Serve route, clients can verify a
-  fresh signed nonce against the enrolled device identity before connecting to
-  that HTTPS origin. Tailscale can itself relay traffic.
+Each pair gets a private wireguard-go userspace stack with two /32 addresses.
+Only the session listener on 10.254.0.1 port 443 accepts traffic. It connects
+to the source's one-use loopback TLS listener. There is no OS network interface,
+DNS change, subnet forwarding, exit node or public TCP service. The embedded
+mobile Files client dials the stream directly. Native Android SSH and desktop
+clients connect through a single-use loopback socket. The client verifies the
+pinned TLS leaf before the signed upgrade. No signed operation is retried.
 
-Desktop clients use Serve if the TLS probe cannot reach a peer. They never
-retry a signed upgrade or command through the gateway. Mobile project clients
-use Serve when offered and otherwise need a native build with pinned TLS
-support. Android shell execution still requires Serve. These routes do not
-install a system VPN or provide Internet NAT traversal. Without a reachable
-peer, the operation fails. Browser traffic is separate.
+The initial endpoints cover a connected private IPv4 subnet and reachable
+global IPv6. No IPv4 NAT traversal service is configured for WireGuard.
+Blocked UDP fails closed. Check Local Network permissions and permit Aglit and
+its aglit-wireguard helper on trusted private networks. Avoid opening SSH or
+SMB to the Internet. The gateway and the general WebSocket listener refuse
+stream upgrades. There is no Serve fallback. Other services including account
+signaling and browser video have separate transports.
+
+Build the Dev helper on each desktop with
+`node packages/desktop-app/scripts/build-wireguard.cjs`.
+Release builds package the matching native binary. Update both clients together.
+An older native shell cannot gain the Go library through a JavaScript update.
 
 The direct connection carries only the device session header and the signed
 upgrade. The source checks the one-use signature, viewer session, project scope
@@ -60,11 +67,11 @@ sequenceDiagram
   Worker->>Target: Authorized control request
   Target-->>Local: Signed device proof
   Note over Local: Verify independently obtained device fingerprint
-  Local->>Target: Signed encrypted open + ephemeral SSH public key
+  Local->>Target: Signed encrypted open + WireGuard and SSH public keys
   Note over Target: Check current owner, Remote Control, personal enrollment, viewer session
   Target->>SSH: Private per-session configuration and loopback socket
-  Target-->>Local: Encrypted host key, stream ID and peer routes
-  Local->>Target: Verify pinned TLS or challenge Serve identity
+  Target-->>Local: Encrypted host key, stream ID and WireGuard offer
+  Local->>Target: Connect over WireGuard and verify pinned TLS
   Local->>Target: One-use signed WebSocket upgrade
   Note over Target: Verify signature, nonce, viewer binding and current access again
   CLI->>SSH: Standard SSH through the stream
@@ -167,7 +174,7 @@ The maintained Microsoft client/server discovery and setup work described in the
 Headscale evaluation remains a separate platform acceptance task. Normal Aglit
 web/mobile access remains on its existing route and needs no new VPN configuration.
 
-## Validation and delivery limits
+## Historical validation before embedded WireGuard
 
 Local checks used generated disposable keys, fixture OAuth/bootstrap principals,
 an isolated private development profile, real OpenSSH, the real CLI proxy/private

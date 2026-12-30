@@ -572,6 +572,14 @@ if (process.platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' && 
 }
 
 
+for (const platform of ['mac','win','linux']) {
+  const file = platform === 'win' ? 'aglit-wireguard.exe' : 'aglit-wireguard';
+  config[platform] = {...config[platform], extraResources:[
+    ...(config[platform]?.extraResources || []),
+    {from:'.build/wireguard/${arch}/'+file,to:'wireguard/'+file},
+  ]};
+}
+
 config.mac = { ...config.mac, extraResources: [...(config.mac?.extraResources || []),
   { from: '../cli/src', to: 'project-smb/client', filter: [
     'project-mount-worker.cjs', 'control.cjs', 'ssh.cjs', 'ssh-proxy.cjs', 'smb-project-mount.cjs', 'smb-project-login.exp',

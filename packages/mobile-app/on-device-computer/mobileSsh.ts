@@ -1,15 +1,22 @@
+import { x25519 } from '@noble/curves/ed25519';
 import {projectPhoneProof} from './mobileProjectIdentity';
 import * as Crypto from 'expo-crypto';
-import { describeSshAccess, verifiedStreamOrigin } from '@aglit-ai/runtime-api/provider/ssh-access';
+import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
 import { NativeModules, Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import {
   generateNonce, prepareSignedRemoteSessionRequest, signRaw,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
-import { mobileDeviceIdentityStorageKey, verifyPinnedStreamRoute } from '../utils/mobileDeviceIdentity';
+import { mobileDeviceIdentityStorageKey } from '../utils/mobileDeviceIdentity';
 import { performVerifiedMobileDeviceRequest, type NativeDeviceAssetContext } from '../utils/verifiedMobileDeviceRequest';
 
 const directConnectionHelp = 'Your firewall or network may be blocking the direct connection. Try the same trusted Wi-Fi. On Mac, open System Settings → Network → Firewall → Options, add Aglit and allow incoming connections. On Windows, open Windows Security → Firewall & network protection → Allow an app through firewall → Change settings, then allow Aglit on Private networks only.';
+
+function streamKey() {
+  const hex = (bytes: Uint8Array) => Array.from(bytes, n => n.toString(16).padStart(2,'0')).join('');
+  const secret = Crypto.getRandomBytes(32);
+  return { publicKey:hex(x25519.getPublicKey(secret)), secret:hex(secret) };
+}
 
 type NativeSsh = {
   createIdentity(): Promise<{ id: string; public_key: string }>;
@@ -53,12 +60,9 @@ async function pairedTransport(getContext: () => NativeDeviceAssetContext,
       target.pathname = '/remote-access/api/ssh/' + operation; target.search = ''; target.hash = '';
       target.searchParams.set('deviceId', deviceId); return target;
     };
-    const streamRequest = async (tunnelId: string, privateStream: unknown, peerRoute?: unknown) => {
-      const nonce = btoa(String.fromCharCode(...Crypto.getRandomBytes(32))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-      // A relative path would be rejected by native URL validation. The reserved
-      // hostname is never resolved by the pinned native transport.
-      const direct = peerRoute ? 'https://peer.invalid' : await verifiedStreamOrigin(privateStream, nonce,
-        (key, data, proof) => verifyPinnedStreamRoute(session.verifiedIdentityFingerprint!, key, data, proof));
+    const streamRequest = async (tunnelId: string, peerRoute?: unknown) => {
+      if (!peerRoute) throw Error('Update both devices to use direct WireGuard connections.');
+      const direct = 'https://peer.invalid';
       await assertCurrent();
       const stream = route('stream'); stream.searchParams.set('tunnel_id', tunnelId);
       const signed = prepareSignedRemoteSessionRequest({}, {
@@ -82,8 +86,9 @@ export async function mobileProjectFile(getContext: () => NativeDeviceAssetConte
   if (!native?.available || !native.projectFile || !['ios','android'].includes(Platform.OS)) throw Error('This build does not include project files');
   const {context,route,assertCurrent,streamRequest} = await pairedTransport(getContext,ensureSession,deviceId,signal);
   const phone_proof = await projectPhoneProof(local,context,deviceId,group,context.sessions[deviceId].sessionToken!,assertCurrent);
+  const wg = streamKey();
   const opened = await performVerifiedMobileDeviceRequest(context.scopeId, deviceId, {
-    method:'POST', path:route('open').toString(), body:{purpose:'project-smb',project_id:group,client_platform:Platform.OS,phone_proof},
+    method:'POST', path:route('open').toString(), body:{wireguard_key:wg.publicKey,purpose:'project-smb',project_id:group,client_platform:Platform.OS,phone_proof},
   }, () => ({...getContext(),signal}));
   const id = opened.tunnel_id;
   if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw Error('Invalid project session');
@@ -102,11 +107,10 @@ export async function mobileProjectFile(getContext: () => NativeDeviceAssetConte
     const project = opened.project as {groupId?:string;user?:string;password?:string} | undefined;
     if (project?.groupId !== group || project.user !== 'projectmember' || !/^[a-f0-9]{64}$/.test(project.password ?? ''))
       throw Error('Invalid enrolled project credentials');
-    // Prefer the pairing-bound offer even if a Tailscale origin is advertised.
     // A failure after upgrading must never cause a second SMB operation.
     const peerRoute = opened.peerRoute;
-    const {stream,headers} = await streamRequest(id, opened.privateStream, peerRoute);
-    const result = JSON.parse(await native.projectFile(JSON.stringify({...operation, PeerRoute:peerRoute, Group:group,Password:project.password,URL:stream.toString(),Headers:headers})));
+    const {stream,headers} = await streamRequest(id, peerRoute);
+    const result = JSON.parse(await native.projectFile(JSON.stringify({...operation, WireGuardSecret:wg.secret, PeerRoute:peerRoute, Group:group,Password:project.password,URL:stream.toString(),Headers:headers})));
     await assertCurrent();
     if (!invalid && result?.error === 'direct project connection unreachable') throw Error(directConnectionHelp);
     if (invalid || typeof result?.text !== 'string') throw Error(result?.error || 'Project operation failed');
@@ -138,8 +142,9 @@ export function createMobileSsh(
     signal?.addEventListener('abort', cancel, { once: true });
     try {
       await assertCurrent();
+      const wg = streamKey();
       const opened = await performVerifiedMobileDeviceRequest(context.scopeId, deviceId, {
-        method: 'POST', path: route('open').toString(), body: { public_key: identity.public_key },
+        method: 'POST', path: route('open').toString(), body: { wireguard_key:wg.publicKey, public_key: identity.public_key },
       }, () => ({ ...getContext(), signal }));
       if (typeof opened.tunnel_id !== 'string' || !/^[a-f0-9-]{36}$/.test(opened.tunnel_id) ||
           typeof opened.username !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(opened.username) ||
@@ -147,14 +152,20 @@ export function createMobileSsh(
       tunnelId = opened.tunnel_id;
       await assertCurrent();
       const peerRoute = native.executePeer ? opened.peerRoute : undefined;
-      const {stream,headers} = await streamRequest(tunnelId, opened.privateStream, peerRoute);
+      const {stream,headers} = await streamRequest(tunnelId, peerRoute);
       timer = setInterval(() => {
         if (checking) return;
         checking = true; void assertCurrent().catch(cancel).finally(() => { checking = false; });
       }, 1000);
       if (invalid) throw new Error('SSH stopped');
       const args: Parameters<NativeSsh['execute']> = [identity.id, opened.username, opened.host_key, stream.toString(), headers, input.command, timeout];
-      const result = peerRoute && native.executePeer ? await native.executePeer(...args, peerRoute) : await native.execute(...args);
+      if (!native.executePeer || !NativeModules.MobileProviderProxyModule?.projectFile) throw Error('Update Aglit to use WireGuard.');
+      const {port} = JSON.parse(await NativeModules.MobileProviderProxyModule.projectFile(JSON.stringify({
+        Action:'openSSH', WireGuardSecret:wg.secret, PeerRoute:peerRoute,
+      })));
+      if (!Number.isInteger(port) || port<1024 || port>65535) throw Error(directConnectionHelp);
+      await assertCurrent();
+      const result = await native.executePeer(...args, {port,certificate:(peerRoute as {certificate:string}).certificate});
       await assertCurrent();
       if (invalid) throw new Error('SSH stopped; command outcome may be unknown');
       return { success: result.exit_code === 0, device_id: deviceId, ...result, completion_observed: true };

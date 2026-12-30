@@ -62,6 +62,7 @@ type Entry = {
   rawProjectStream?: true;
   /** Holds the share's loopback port from open until its process starts on claim. */
   projectPort?: net.Server;
+  claimOffer?: () => void;
   closeOffer?: () => void;
   pendingSshd?: { peer: net.Socket; config: string };
   windowsExec?: { username: string; publicKey: string; key: string };
@@ -285,17 +286,18 @@ export class SshTunnelStreams {
 
   /** One authenticated WebSocket consumes the prepared OpenSSH socket. No new
    * network listener or destination is selected by the caller. */
-  async offer(id: string) {
+  async offer(id: string, peerKey: string) {
     const entry = this.entries.get(id);
     if (!entry || entry.closed || entry.claimed) throw Error('SSH stream unavailable');
     const { offerPeerStream } = await import('./peer-stream-listener');
-    const offer = await offerPeerStream(id);
+    const offer = await offerPeerStream(id, peerKey);
     if (!offer) return;
     if (this.entries.get(id) !== entry || entry.closed || entry.claimed) {
       offer.close();
       throw Error('SSH stream expired');
     }
     entry.closeOffer = offer.close;
+    entry.claimOffer = offer.claim;
     return offer.route;
   }
 
@@ -303,7 +305,7 @@ export class SshTunnelStreams {
     const entry = this.entries.get(id);
     if (!entry || entry.binding !== binding || entry.claimed || entry.closed) throw Error('SSH stream unavailable');
     entry.claimed = true;
-    entry.closeOffer?.();
+    entry.claimOffer?.();
     entry.touched = Date.now();
     try {
       await entry.assertCurrent();

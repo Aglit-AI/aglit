@@ -5,8 +5,6 @@ import { RUNTIME_API_ROUTE_DEFS, RUNTIME_API_COMPONENT_SCHEMAS } from '@aglit-ai
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import type { RemoteAccessService } from '../services/remote/remote-access-service';
-import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
 import { sshTunnels } from '../services/remote/ssh-tunnel-service';
 
 const ajv = new Ajv({ strict: false });
@@ -58,9 +56,6 @@ export function createSshTunnelRouter() {
         return res.status(400).json({ error: 'Invalid or unknown SSH inputs' });
       const storage = container.resolve(FileStorageManager);
       const service = sshTunnels(storage);
-      const origin = action === 'open'
-        ? container.resolve<RemoteAccessService>('RemoteAccessService').getPrivateStreamOrigin() : null;
-      const privateStream = origin ? { origin, publicKey: (await readRemoteDeviceIdentity(storage.userDataPath)).publicKey } : undefined;
       const result = await service.remote(action, remote.remoteUser.email, token, input, remote.remoteSession.signingPublicKey, projectOnly).catch((error: unknown) => {
         if (action === 'open' && typeof (input as { project_id?: unknown } | undefined)?.project_id === 'string') {
           const reason = error instanceof Error
@@ -76,16 +71,16 @@ export function createSshTunnelRouter() {
       });
       res.setHeader('Cache-Control', 'no-store');
       if (!('tunnel_id' in result)) return res.json(result);
-      const peerRoute = await service.offerStream(result.tunnel_id).catch((error: unknown) => {
+      const peerRoute = await service.offerStream(result.tunnel_id, (input as {wireguard_key:string}).wireguard_key).catch((error: unknown) => {
         const code = (error as NodeJS.ErrnoException)?.code;
-        console.warn('[SshTunnel] Local TLS offer unavailable', code && /^[A-Z_0-9]{1,64}$/.test(code) ? code : 'UNAVAILABLE');
+        console.warn('[SshTunnel] WireGuard offer unavailable', code && /^[A-Z_0-9]{1,64}$/.test(code) ? code : 'UNAVAILABLE');
         return undefined;
       });
-      if (!peerRoute && !privateStream) {
+      if (!peerRoute) {
         await service.remote('close', remote.remoteUser.email, token, {tunnel_id:result.tunnel_id}, null, projectOnly);
         return res.status(503).json({error:'private_device_route_unavailable'});
       }
-      return res.json({ ...result, privateStream, peerRoute });
+      return res.json({ ...result, peerRoute });
     })().catch(() => { if (res.headersSent) res.destroy(); else res.status(403).json({ error: 'SSH access denied or tunnel closed' }); });
   });
   return router;

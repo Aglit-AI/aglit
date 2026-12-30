@@ -2576,8 +2576,8 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
         const pathname = url.pathname;
 
         if (pathname === REMOTE_ACCESS_API_PREFIX + '/ssh/stream') {
-          const { handlePrivateSshUpgrade } = await import('./services/remote/ssh-tunnel-websocket');
-          await handlePrivateSshUpgrade(request, socket, head);
+          // Only the one-use WireGuard listener accepts signed upgrades.
+          socket.end('HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n');
           return;
         }
 
