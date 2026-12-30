@@ -77,6 +77,7 @@ export class CodexNativeIoService implements NativeIoBackend {
   private readonly terminalHandles = new WeakMap<NativeTerminal, string>();
   private activityRevision = 0;
   private active = 0;
+  private drainingReads = false;
   private idle?: NodeJS.Timeout;
   private nativeCommand?: string;
   private applyPatchAlias?: string;
@@ -430,7 +431,27 @@ export class CodexNativeIoService implements NativeIoBackend {
   }
   async readFile(file: string): Promise<Buffer> {
     if (!path.isAbsolute(file)) throw new Error('Native file path must be absolute');
-    const result = await this.fileRequest('fs/readFile', { path: file }); return Buffer.from(result.dataBase64, 'base64');
+    // A blocked SMB read can outlive its RPC deadline. Keep those reads off
+    // the app server that owns local files, terminals and mutations.
+    const network = process.platform === 'win32' && (file.startsWith('\\\\') ||
+      file.toLowerCase().startsWith(path.join(os.homedir(), '.aglit-ai', 'windows-drive', path.sep).toLowerCase()));
+    if (this.closing) throw new Error('Native I/O backend is shutting down');
+    const reader = network ? windowsReader ??= new CodexNativeIoService() : this;
+    if (reader.drainingReads) throw new Error('Project file reader is recovering. Retry the read shortly.');
+    try {
+      const result = await reader.fileRequest('fs/readFile', { path: file });
+      return Buffer.from(result.dataBase64, 'base64');
+    } catch (error) {
+      if (network && error instanceof Error && error.message === 'Native fs/readFile request timed out')
+        reader.drainingReads = true;
+      throw error;
+    } finally {
+      // Do not interrupt sibling reads or replay a request against a changed mount.
+      if (reader.drainingReads && reader.active === 0) {
+        reader.stop();
+        reader.drainingReads = false;
+      }
+    }
   }
   async writeFile(file: string, data: Buffer): Promise<void> {
     if (!path.isAbsolute(file)) throw new Error('Native file path must be absolute');
@@ -478,15 +499,21 @@ export class CodexNativeIoService implements NativeIoBackend {
 
 }
 let singleton: NativeIoBackend | undefined;
+let windowsReader: CodexNativeIoService | undefined;
 // Selection is backend-owned. No request, tool argument or stream receipt can replace it.
 const createNativeIoBackend = (): NativeIoBackend => new CodexNativeIoService();
 let exitCleanupRegistered = false;
 export const getCodexNativeIoService = (): NativeIoBackend => {
-  if (!exitCleanupRegistered) { exitCleanupRegistered = true; process.once('exit', () => singleton?.stop()); }
+  if (!exitCleanupRegistered) { exitCleanupRegistered = true; process.once('exit', () => { windowsReader?.stop(); singleton?.stop(); }); }
   return singleton ??= createNativeIoBackend();
 };
 export async function shutdownNativeIoBackend(): Promise<void> {
   const current = singleton;
-  if (!current) return;
-  try { await current.shutdown(); } finally { if (singleton === current) singleton = undefined; }
+  const reader = windowsReader;
+  try {
+    await Promise.all([current?.shutdown(), reader?.shutdown()]);
+  } finally {
+    if (singleton === current) singleton = undefined;
+    if (windowsReader === reader) windowsReader = undefined;
+  }
 }
