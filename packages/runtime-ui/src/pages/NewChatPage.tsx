@@ -34,6 +34,7 @@ import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow
 import { StreamToolbarContext } from '@/components/chat/live-stream/useViewerBarSpace';
 import { AssignedDeviceSelectorHostContext } from '@/components/chat/live-stream/AssignedDeviceSelectorHostContext';
 import { ComposerDeviceSelector } from '@/components/chat/live-stream/ComposerDeviceSelector';
+import { useNewChatAction } from '../components/chat/new-chat/WindowedChatButton';
 import { StreamChatWorkspaceActions } from '@/components/chat/new-chat/StreamChatWorkspaceActions';
 import { useDesktopSourceDevice } from '@/components/chat/live-stream/useDesktopSourceDevice';
 import { isLocalDesktop } from '@/components/chat/live-stream/desktopVideoDemand';
@@ -5259,6 +5260,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       setCurrentView,
     ]
   );
+  const handleNewChat = useNewChatAction(
+    installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId,
+    effectiveRemoteDeviceId,
+    handleOpenNewChatPage
+  );
   const handleOpenTasksPage = React.useCallback(() => {
     setChatsDrawerOpen(false);
     if (activeRouteSessionId && liveStreams.length > 0) {
@@ -5372,7 +5378,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             tasksHref={tasksHref}
             brandHref={newChatHref}
             onBrandClick={handleOpenNewChatPage}
-            onNewChat={handleOpenNewChatPage}
+            onNewChat={handleNewChat}
             newChatHref={newChatHref}
           />
         ) : null}
@@ -5653,10 +5659,6 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         : projectSurface && !projectSurfaceCovered ? 'pl-48' : ''}`}
                   >
                   <StreamChatWorkspaceActions
-                    employeeId={installedLaunchEmployeeId || sessionLaunchEmployeeId || employeeId}
-                    deviceId={effectiveRemoteDeviceId ?? null}
-                    // The new chat page has its own composer: Chat only while a chat is expanded.
-                    showChat={isProjectsSurface || rightChatPanelOpen}
                     onAskOncall={openAskOncall}
                     askingOncall={askOncallBusy}
                   />

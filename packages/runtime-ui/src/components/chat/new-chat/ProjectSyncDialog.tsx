@@ -147,7 +147,7 @@ export function ProjectSyncDialog({ employeeId, deviceId, teamId, path, projectL
         <button type="button" className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm text-[var(--aglit-color-text)] hover:bg-[var(--aglit-color-raised)]" onClick={() => setProjectPicker('add')}><Plus size={15} aria-hidden="true" />Add project</button>
         {onAskOncall && path ? (
           <div className="ml-auto">
-            <ChatWorkspaceControls employeeId={employeeId} deviceId={deviceId}
+            <ChatWorkspaceControls
               onAskOncall={onAskOncall} askingOncall={askingOncall} />
           </div>
         ) : null}

@@ -51,6 +51,7 @@ import { TaskReassignForm, type TaskReassignScope } from '../components/tasks/Ta
 import { finishTasksPageTiming } from '../utils/operationsTiming';
 import { FleetHealthButton } from '../components/tasks/FleetHealthDialog';
 import { prepareDeviceOncall } from '../components/chat/new-chat/AskOncallButton';
+import { useNewChatAction } from '../components/chat/new-chat/WindowedChatButton';
 import { ChatWorkspaceControls } from '../components/chat/new-chat/ChatWorkspaceControls';
 import { TaskTimelinePanel } from '../components/tasks/TaskTimelinePanel';
 import { taskMatchesCreator } from '../components/tasks/projectUserFilter';
@@ -2991,6 +2992,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     },
     [pushRemoteRoute, setCurrentView, taskEmployeeId, taskDeviceId]
   );
+  const handleNewChat = useNewChatAction(taskEmployeeId, taskDeviceId, handleOpenNewChatPage);
   // Reopen the selected computer’s permanent Oncall chat alongside Tasks.
   const handleAskOncall = React.useCallback(async () => {
     if (askOncallBusy || !taskEmployeeId) return;
@@ -3625,7 +3627,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
           tasksHref="/tasks"
           brandHref={newChatHref}
           onBrandClick={handleOpenNewChatPage}
-          onNewChat={handleOpenNewChatPage}
+          onNewChat={handleNewChat}
           newChatHref={newChatHref}
         />}
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-1.5 sm:pt-2">
@@ -3791,7 +3793,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                 <span>New task</span>
               </button>
               <div className="ml-auto max-[365px]:[&_.aglit-stream-chat-workspace-label]:hidden">
-                <ChatWorkspaceControls employeeId={taskEmployeeId} deviceId={taskDeviceId}
+                <ChatWorkspaceControls
                   onAskOncall={() => { void handleAskOncall(); }} askingOncall={askOncallBusy} />
               </div>
             </div>

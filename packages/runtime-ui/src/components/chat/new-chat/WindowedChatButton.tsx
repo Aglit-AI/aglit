@@ -1,5 +1,4 @@
 import { normalizeExamplePhraseList } from '@aglit-ai/types';
-import { MessageSquare } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
@@ -15,7 +14,7 @@ const defaultChatExamples = [
   'Help me think through a problem.',
 ];
 
-/** Opens a new windowed chat for the employee and device; shared by the composer and stream toolbar. */
+/** Opens a new windowed chat for the employee and device; shared by the header and employee picker. */
 export function useOpenWindowedChat(employeeId?: string | null, deviceId?: string | null) {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -78,26 +77,17 @@ export function useOpenWindowedChat(employeeId?: string | null, deviceId?: strin
   return { openChat: () => openChatFor(employeeId, deviceId), openChatFor, busy };
 }
 
-export function WindowedChatButton({
-  employeeId,
-  deviceId,
-  className = '',
-}: {
-  employeeId?: string | null;
-  deviceId?: string | null;
-  className?: string;
-}) {
-  const { openChat, busy } = useOpenWindowedChat(employeeId, deviceId);
-  return (
-    <button
-      type="button"
-      onClick={() => { void openChat(); }}
-      disabled={busy || !employeeId?.trim()}
-      aria-busy={busy}
-      className={`${className} inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm transition hover:bg-neutral-50 disabled:opacity-60 sm:h-10`}
-    >
-      <MessageSquare className="h-4 w-4" aria-hidden="true" />
-      Chat
-    </button>
-  );
+export function useNewChatAction(
+  employeeId: string | null | undefined,
+  deviceId: string | null | undefined,
+  openPage: () => void
+) {
+  const { openChat } = useOpenWindowedChat(employeeId, deviceId);
+  return () => {
+    if (typeof window !== 'undefined' && isFloatingChatViewport(window) && employeeId?.trim()) {
+      void openChat();
+    } else {
+      openPage();
+    }
+  };
 }
