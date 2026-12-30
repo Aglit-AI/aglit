@@ -5324,6 +5324,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     open: () => { setDisplay({ scope: displayScope, id: 'current' }); setStreamPaneView('project'); },
   });
 
+  const displayTabs = showTabs && <WorkspaceTabs
+    desktops={desktopTabs}
+    projects={projects}
+    active={projectSurfaceShown ? preview?.id ?? matching?.id ?? 'current' : `device:${activeDesktop}`}
+  >{projectControls}</WorkspaceTabs>;
   return (
     <NewChatWorkspace
       hasConversation={Boolean(activeChatSessionId)}
@@ -5372,11 +5377,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
             onNewChat={handleNewChat}
             newChatHref={newChatHref}
           />
-          {showTabs && <WorkspaceTabs
-            desktops={desktopTabs}
-            projects={projects}
-            active={projectSurfaceShown ? preview?.id ?? matching?.id ?? 'current' : `device:${activeDesktop}`}
-          >{projectControls}</WorkspaceTabs>}
+          {!splitPanel && displayTabs}
           </>
         ) : null}
       dialogs={<>
@@ -5457,6 +5458,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                 } as React.CSSProperties
               }
             >
+              {splitPanel && displayTabs}
               {activeChatSessionId && !isMobileEmbeddedNewChat && shouldShowConcreteChatRuntimeLoading && !localSubmittedTurn ? (
                 <div
                   className="pointer-events-none absolute inset-0 z-40 flex h-full min-h-0 bg-transparent"
