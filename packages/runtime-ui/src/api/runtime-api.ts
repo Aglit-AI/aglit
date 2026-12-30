@@ -3512,6 +3512,38 @@ function createInitClientRequestId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+// Only create an empty chat here. The first actual message stays outside this
+// loop. The device keys successful and in-flight creation by principal, employee,
+// scope and request ID, so losing a response can reuse the original session.
+export async function createRemoteChatWithReplay<T>(
+  create: (clientRequestId: string) => Promise<T>,
+  stillPending: () => boolean
+): Promise<T> {
+  const assertCurrent = captureRemoteScope();
+  const clientRequestId = createInitClientRequestId();
+  for (let attempt = 0; ; attempt++) {
+    assertCurrent();
+    if (!stillPending()) throw new DOMException('Chat changed', 'AbortError');
+    try {
+      const result = await create(clientRequestId);
+      assertCurrent();
+      if (!stillPending()) throw new DOMException('Chat changed', 'AbortError');
+      return result;
+    } catch (error) {
+      // A generic server failure can also precede a session ID. Never retry a
+      // specific rejection (permissions, model selection, project, etc.).
+      const bareServerFailure = error instanceof Error &&
+        (error as Error & { status?: number }).status === 500 &&
+        /^HTTP 500(?: Internal Server Error)?$/i.test(error.message.trim());
+      if (!bareServerFailure && !isUnconfirmedChatInit(error)) throw error;
+      if (attempt >= INIT_SESSION_RETRY_DELAYS_MS.length) {
+        throw new Error('Could not confirm chat creation. Your message was not submitted. Please try again.');
+      }
+      await new Promise(resolve => setTimeout(resolve, INIT_SESSION_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
 export class RuntimeAPI {
   private context: ChatContext;
   private employeeId: string | null;

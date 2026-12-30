@@ -1,8 +1,8 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
 
-import { runtimeAPI } from '../../../api/runtime-api';
+import { createRemoteChatWithReplay, runtimeAPI } from '../../../api/runtime-api';
 import { isPrivateNativeRuntimeView, mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { typedApi } from '../../../api/desktop-api';
 import { getUserNotificationPreferences } from '../../../config/notificationPreferences';
@@ -119,6 +119,10 @@ export const useChatInputStream = (
     deviceId,
     conversationScope,
   } = runtime;
+
+  // A new composer can reuse the same component before initialization completes.
+  const pendingInit = useRef(0);
+  useEffect(() => () => { pendingInit.current++; }, [deviceId, employeeId, sessionId]);
 
   // Load this while the user composes, rather than beginning the account request
   // only after Send. Concurrent composers share the same in-flight lookup.
@@ -424,11 +428,17 @@ export const useChatInputStream = (
             if (!initPath) {
               throw new Error('Unable to create session');
             }
-            init = await typedApi.call({
+            const path = deviceId
+              ? `${initPath}${initPath.includes('?') ? '&' : '?'}deviceId=${encodeURIComponent(deviceId)}`
+              : initPath;
+            const generation = ++pendingInit.current;
+            const beforeInit = sessionIdRef.current;
+            const assertCurrent = runtimeAPI.captureSecurityScope();
+            const preferences = await getUserNotificationPreferences();
+            assertCurrent();
+            const create = (clientRequestId?: string) => typedApi.call({
               method: 'POST',
-              path: deviceId
-                ? `${initPath}${initPath.includes('?') ? '&' : '?'}deviceId=${encodeURIComponent(deviceId)}`
-                : initPath,
+              path,
               body: {
                 employeeId,
                 provider: invocationProvider,
@@ -436,16 +446,15 @@ export const useChatInputStream = (
                 ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
                 userInitiated: true,
                 remotelyInitiated: true,
-                ...(isRemoteChat
-                  ? {
-                      remoteAuth: {
-                        emailNotificationsEnabled: (await getUserNotificationPreferences())
-                          .emailNotifications,
-                      },
-                    }
-                  : {}),
+                remoteAuth: { emailNotificationsEnabled: preferences.emailNotifications },
+                ...(clientRequestId ? { clientRequestId } : {}),
               },
             });
+            // Only replay against the same explicitly selected computer.
+            init = deviceId && employeeId && initPath === '/chats/init'
+              ? await createRemoteChatWithReplay(create, () =>
+                  pendingInit.current === generation && isSendingRef.current && sessionIdRef.current === beforeInit)
+              : await create();
           } else {
             init = await typedApi.post(
               '/sessions/init',
@@ -555,6 +564,7 @@ export const useChatInputStream = (
             return;
           }
           reportDeliveryFailure({
+            sessionId: readableSessionId ?? (employeeId ? `pending-session-${employeeId}` : null),
             reason: error instanceof Error && error.message ? error.message : 'The chat could not be started.',
           });
           return;
