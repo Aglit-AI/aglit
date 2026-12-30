@@ -51,6 +51,7 @@ export interface InitSessionParams {
   delegatedChatStarter?: string;
   provider?: string;
   model?: string;
+  reasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh';
   context?: string | null;
   workingDirectory?: string;
   projectOncallId?: string;
@@ -324,6 +325,10 @@ export async function initializeAgentSession(
     if (model != null && typeof model !== 'string') {
       return { status: 400, body: { error: 'model must be a string' } };
     }
+    const { reasoningEffort } = params;
+    if (reasoningEffort !== undefined && !['low', 'medium', 'high', 'xhigh'].includes(reasoningEffort)) {
+      return { status: 400, body: { error: 'Invalid reasoning effort' } };
+    }
     const explicitModel = model?.trim();
     const useDeviceModelConnection = !params.purpose && Boolean(explicitModel && !isProviderDefaultModelSelection(explicitModel));
     let catalogConnectionId: string | undefined;
@@ -358,7 +363,8 @@ export async function initializeAgentSession(
           normalizedProvider = discoveredProvider;
           providerSource = 'session';
           try {
-            const connection = await resolveUserModelConnection(storageManager, normalizedProvider, useModelProxy,
+            const pool = 'admittedPool' in discovery ? discovery.admittedPool : undefined;
+            const connection = pool ?? await resolveUserModelConnection(storageManager, normalizedProvider, useModelProxy,
               useModelProxy ? endpointId : undefined, explicitModel, true);
             catalogConnectionId = connection.routing_connection_id ?? connection.id;
             admittedConnectionSettings = { useModelProxy, ...(useModelProxy ? { chatEndpointId: connection.id } : {}) };
@@ -465,7 +471,9 @@ export async function initializeAgentSession(
         chatProvider: normalizedProvider,
         chatModel: normalizedModel,
         ...admittedConnectionSettings,
+        ...(reasoningEffort ? { reasoningEffort } : {}),
       },
+      ...(reasoningEffort ? { reasoningEffortOverride: reasoningEffort } : {}),
       providerSource,
       ...(useDeviceModelConnection ? { modelConnectionSource: 'device' as const } : {}),
       createdAt: now,
@@ -505,6 +513,7 @@ export async function initializeAgentSession(
         employeeId,
         provider: normalizedProvider,
         model: normalizedModel,
+        ...(reasoningEffort ? { reasoningEffort } : {}),
         ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),
       },
     };
