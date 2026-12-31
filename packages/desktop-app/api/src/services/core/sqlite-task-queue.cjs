@@ -45,7 +45,15 @@ module.exports = db => {
     function apply(){
       if(op==='has')return !!db.prepare("SELECT 1 FROM tq_batches WHERE mode IN ('active','once','draining') LIMIT 1").get();
       if(op==='next'){
-        const b=get("SELECT * FROM tq_batches WHERE scope=? AND mode IN ('active','once','draining') ORDER BY turn LIMIT 1");
+        // A batch with only status checks can spend a whole scheduler pass
+        // reading remote owners. Give placement one poll interval of priority.
+        // Age from the last turn so a busy queue cannot starve older checks.
+        // Keep first turns, single-step draining and pending sends unpenalized.
+        const b=get(`SELECT * FROM tq_batches
+          WHERE scope=? AND mode IN ('active','once','draining')
+          ORDER BY turn + CASE WHEN mode='active' AND turn>0 AND queued=0
+            AND dispatched=0 AND (running>0 OR blocked>rejected)
+            THEN 30000 ELSE 0 END, turn, batch LIMIT 1`);
         if(!b)return null;
         db.prepare('UPDATE tq_batches SET turn=? WHERE scope=? AND batch=?').run(now,scope,b.batch);
         return b;
