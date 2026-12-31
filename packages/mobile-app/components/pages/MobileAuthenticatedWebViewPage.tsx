@@ -632,6 +632,14 @@ export function MobileAuthenticatedWebViewPage({
     webViewRef.current?.injectJavaScript(safeAreaScript);
   }, [safeAreaScript, webViewRef]);
 
+  if (Platform.OS === 'android' && NativeModules.MobileRuntimeUiSourceModule?.supportsSecureMessages !== true) {
+    return <View style={[styles.mobileWebShellLoading, { backgroundColor: palette.canvas }]}>
+      <Text style={styles.mobileWebShellLoadingText}>
+        Update Aglit and Android System WebView in Google Play, then reopen Aglit to connect securely.
+      </Text>
+    </View>;
+  }
+
   if (!isPrewarming && (!documentSource || !('uri' in documentSource) || !isTrustedMobileWebUrl(documentSource.uri, TRUSTED_MOBILE_WEB_ORIGIN))) {
     return <View collapsable={false} testID="aglit-remote-source-unavailable" style={[styles.mobileWebShellLoading, { backgroundColor: palette.canvas }]}>{recoveryContent}</View>;
   }

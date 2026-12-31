@@ -1,4 +1,5 @@
 import { deviceFetch } from '../api/device-channel';
+import { isDelegatedChat } from '../api/delegated-chat';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../api/runtime-api';
 import { isPrivateNativeRuntimeView, mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 
@@ -166,6 +167,13 @@ export async function streamProviderInvocation(
         signal: controller.signal,
       });
     } else if (isRemoteSessionContext) {
+      if (isDelegatedChat(deviceId, body.sessionId)) {
+        if (body.attachments?.length || body.voiceMode || !body.queuedMessageId || !body.query.trim()) {
+          throw new Error('Start a delegated chat with one text message.');
+        }
+        // The desktop accepts exactly these fields for a delegated opening.
+        requestBody = { employeeId, sessionId: body.sessionId, query: body.query, queuedMessageId: body.queuedMessageId };
+      }
       const streamPath = deviceId?.trim()
         ? `/chats/stream?deviceId=${encodeURIComponent(deviceId.trim())}`
         : '/chats/stream';

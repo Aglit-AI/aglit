@@ -23,8 +23,10 @@ class MainApplication : Application(), ReactApplication {
       object : DefaultReactNativeHost(this) {
         override fun getPackages(): List<ReactPackage> =
             PackageList(this).packages.apply {
-              // Packages that cannot be autolinked yet can be added manually here, for example:
-              // add(MyReactNativePackage())
+              // Keep exactly one WebView manager. Its native listener requires a
+              // verified top-level sender even when the system WebView is old.
+              removeAll { it is com.reactnativecommunity.webview.RNCWebViewPackage }
+              add(MobileWebViewPackage())
               add(SharedKeychainPackage())
             }
 

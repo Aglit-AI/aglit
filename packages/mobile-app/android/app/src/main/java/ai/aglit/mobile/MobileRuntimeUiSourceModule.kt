@@ -7,6 +7,7 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 class MobileRuntimeUiSourceModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   override fun getName() = "MobileRuntimeUiSourceModule"
   override fun getConstants(): Map<String, Any> = mapOf(
+    "supportsSecureMessages" to MobileWebViewPackage.supportsSecureMessages(),
     "qaSourceOrigin" to if (BuildConfig.BUILD_TYPE == "qa") BuildConfig.AGLIT_QA_NATIVE_RUNTIME_UI_URL else ""
   )
 }
