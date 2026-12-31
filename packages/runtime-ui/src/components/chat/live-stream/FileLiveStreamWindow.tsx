@@ -1,3 +1,4 @@
+import { PreviewBoundary } from '../shared/PreviewBoundary';
 import { readVersion, saveVersion } from '../../../pages/reconciledText';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
@@ -610,7 +611,11 @@ function getOperationStyle(operation: FileFrame['operation']): string {
  * - event.windowId for file path
  * - event.windowName for display name
  */
-export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
+export const FileLiveStreamWindow = memo(function FileLiveStreamWindow(props: FileLiveStreamWindowProps) {
+  return <PreviewBoundary key={props.event.streamId}><FileStreamContent {...props} /></PreviewBoundary>;
+});
+
+const FileStreamContent = memo(function FileStreamContent({
   event,
   variant = 'full',
   onClose,

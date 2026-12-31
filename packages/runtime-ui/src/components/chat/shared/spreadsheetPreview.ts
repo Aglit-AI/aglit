@@ -79,11 +79,24 @@ const parseWorksheet = (
   return { rows, truncated };
 };
 
-const unzipPreview = (buffer: ArrayBuffer): Record<string, Uint8Array> => {
+const unzipPreview = (buffer: ArrayBuffer, listing?: string[]): Record<string, Uint8Array> => {
   if (buffer.byteLength > MAX_ARCHIVE_BYTES) {
     throw new Error('This file is too large to preview. Download it to inspect the full contents.');
   }
-  return unzipSync(new Uint8Array(buffer));
+  let remaining = MAX_ARCHIVE_BYTES;
+  return unzipSync(new Uint8Array(buffer), {
+    filter({ name, originalSize }) {
+      // Listing filenames needs only the central directory.
+      if (listing) {
+        if (listing.length < 200) listing.push(name);
+        return false;
+      }
+      if (!/^xl\/(?:workbook|sharedStrings|worksheets\/sheet\d+)\.xml$/i.test(name)) return false;
+      remaining -= originalSize;
+      if (remaining < 0) throw new Error('This spreadsheet is too large to preview.');
+      return true;
+    },
+  });
 };
 
 export const parseXlsxPreview = (buffer: ArrayBuffer): SpreadsheetPreview => {
@@ -151,5 +164,8 @@ export const parseDelimitedPreview = (
   return { sheets: [{ name: 'Data', rows }], truncated };
 };
 
-export const parseArchivePreview = (buffer: ArrayBuffer): string[] =>
-  Object.keys(unzipPreview(buffer)).slice(0, 200);
+export const parseArchivePreview = (buffer: ArrayBuffer): string[] => {
+  const listing: string[] = [];
+  unzipPreview(buffer, listing);
+  return listing;
+};

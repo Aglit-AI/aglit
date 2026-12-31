@@ -3482,6 +3482,20 @@ const appendRendererJsHeapLimit = (): void => {
 
 appendRendererJsHeapLimit();
 
+// Frame permissions alone do not separate renderers. Keep cross-site projects
+// out of the shell process, including sibling *-page.aglit.ai file loaders
+// that Chromium would otherwise group with the Console by registrable domain.
+if (app?.commandLine) {
+  app.commandLine.appendSwitch('site-per-process');
+  const origins = new Set([
+    ...app.commandLine.getSwitchValue('isolate-origins').split(',').filter(Boolean),
+    'https://console.aglit.ai',
+    'https://staging.aglit.ai',
+    'https://console.aglit.app',
+  ]);
+  app.commandLine.appendSwitch('isolate-origins', [...origins].join(','));
+}
+
 const disableElectronHardwareAcceleration = (): void => {
   const launchedAsManagedRuntime = process.argv.some(arg =>
     ['--aglit-runtime-supervisor', '--aglit-managed-runtime'].includes(arg)

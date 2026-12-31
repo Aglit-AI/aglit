@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronLeft, Copy, ExternalLink, Maximize, Minimize, Monitor, RotateCw, Shapes, X } from 'lucide-react';
 import type { ProjectSurface } from '@aglit-ai/types';
+import { PreviewBoundary } from '../shared/PreviewBoundary';
 import { useProjectControl } from './useProjectControl';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { isLocalPage, localPageFrameUrl, localPageOrigin, useProjectPageRelay } from './projectPageRelay';
@@ -43,7 +44,11 @@ const barButton = 'inline-flex h-8 w-8 shrink-0 items-center justify-center roun
  * Device is the shared computer: one screen everyone sees. Project is the product itself,
  * running in this viewer's own browser.
  */
-export function ProjectSurfacePane({ surface, controlSession, view, onViewChange, onBack, floating = false, expanded, onExpandedChange }: {
+export function ProjectSurfacePane(props: Parameters<typeof ProjectSurfaceContent>[0]) {
+  return <PreviewBoundary key={props.surface.url}><ProjectSurfaceContent {...props} /></PreviewBoundary>;
+}
+
+function ProjectSurfaceContent({ surface, controlSession, view, onViewChange, onBack, floating = false, expanded, onExpandedChange }: {
   surface: ProjectSurface;
   controlSession?: string;
   view: StreamPaneView;
@@ -75,7 +80,7 @@ export function ProjectSurfacePane({ surface, controlSession, view, onViewChange
   const page = environments.find(entry => entry.id === environment)?.url ?? surface.url;
   const isLocal = isLocalPage(page);
   const frameUrl = isLocal ? localPageFrameUrl(surface.local, page) ?? undefined : page;
-  useProjectPageRelay(frame, isLocal ? surface.local : undefined);
+  useProjectPageRelay(frame, isLocal ? surface.local : undefined, `${page}:${reload}`);
   const control = useProjectControl(frame, showProject ? surface.local : undefined, controlSession, `${page}:${reload}`, isLocal ? undefined : page);
   const [copy, setCopy] = useState<{ page: string; ok: boolean } | null>(null);
   const copyResult = copy?.page === page ? copy : null;
@@ -189,7 +194,7 @@ export function ProjectSurfacePane({ surface, controlSession, view, onViewChange
       hidden={!showProject}
       onLoad={() => { control.loaded(); setReviewControl(false); setLoaded(`${page}:${reload}`); }}
       className={`min-h-0 w-full flex-1 border-0 bg-[#000] ${showProject ? 'block' : 'hidden'}`}
-      sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock allow-downloads"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock"
       allow="autoplay; fullscreen; gamepad" referrerPolicy="strict-origin-when-cross-origin" />}
   </>;
 }

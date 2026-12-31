@@ -8,6 +8,7 @@ import {
 
 import { memo, useEffect, useState } from 'react';
 
+import { PreviewBoundary } from './PreviewBoundary';
 import { FileTextContent } from './FileTextPreview';
 import {
   type SpreadsheetPreview,
@@ -116,7 +117,11 @@ export interface FilePreviewSurfaceProps {
 
 const MAX_TEXT_PREVIEW_CHARS = 16_000;
 
-export const FilePreviewSurface = memo(function FilePreviewSurface({
+export const FilePreviewSurface = memo(function FilePreviewSurface(props: FilePreviewSurfaceProps) {
+  return <PreviewBoundary key={props.sourceUrl ?? props.filePath}><FilePreviewContent {...props} /></PreviewBoundary>;
+});
+
+const FilePreviewContent = memo(function FilePreviewContent({
   filePath,
   sourceUrl,
   mimeType,

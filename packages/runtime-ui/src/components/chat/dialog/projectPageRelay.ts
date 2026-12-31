@@ -5,6 +5,8 @@ import { runtimeAPI } from '../../../api/runtime-api';
 type LocalPage = NonNullable<ProjectSurface['local']>;
 /** Leave room on the shared device connection for chats and the desktop. */
 const MAX_PARALLEL = 8;
+const MAX_WAITING = 32;
+const MAX_FILE_BYTES = 16 * 1024 * 1024;
 
 /** Each local page runs on its own origin, away from the Console. Only the Production Console has those origins. */
 export function localPageOrigin(local: LocalPage | undefined): string | null {
@@ -24,6 +26,9 @@ export function localPageFrameUrl(local: LocalPage | undefined, page: string): s
 }
 
 const bytes = (base64: string): ArrayBuffer => {
+  if (typeof base64 !== 'string' || base64.length > Math.ceil(MAX_FILE_BYTES / 3) * 4) {
+    throw new Error('Project file exceeds the preview limit.');
+  }
   const text = atob(base64);
   const out = new Uint8Array(text.length);
   for (let index = 0; index < text.length; index += 1) out[index] = text.charCodeAt(index);
@@ -31,7 +36,7 @@ const bytes = (base64: string): ArrayBuffer => {
 };
 
 /** Answers the framed page's file requests from the computer, over this viewer's encrypted connection. */
-export function useProjectPageRelay(frame: RefObject<HTMLIFrameElement | null>, local: LocalPage | undefined): void {
+export function useProjectPageRelay(frame: RefObject<HTMLIFrameElement | null>, local: LocalPage | undefined, pageKey: string): void {
   const id = local?.id, deviceId = local?.deviceId, employeeId = local?.employeeId;
   useEffect(() => {
     const origin = id && deviceId && employeeId ? localPageOrigin({ id, deviceId, employeeId }) : null;
@@ -48,14 +53,20 @@ export function useProjectPageRelay(frame: RefObject<HTMLIFrameElement | null>, 
     const onMessage = (event: MessageEvent) => {
       const port = event.ports[0];
       if (event.origin !== origin || event.source !== frame.current?.contentWindow || event.data?.type !== 'aglit-page-request' || !port) return;
+      if (waiting.length >= MAX_WAITING) {
+        port.postMessage({ error: 'Too many pending project files. Retry shortly.' });
+        return;
+      }
       const { method, path, headers } = event.data.request ?? {};
       waiting.push(async () => {
         try {
           const answer = await runtimeAPI.instance.readProjectPage({ page_id: id, deviceId, employeeId }, { method, path, headers });
+          if (closed) return;
           const body = bytes(answer.bodyBase64);
           port.postMessage({ status: answer.status, headers: answer.headers, body }, [body]);
         } catch (error) {
-          console.warn('[project-page] read failed', { page: id, path, error });
+          if (closed) return;
+          console.warn('[project-page] read failed', { page: id, error });
           port.postMessage({ error: error instanceof Error ? error.message : 'The computer did not answer.' });
         }
       });
@@ -63,5 +74,5 @@ export function useProjectPageRelay(frame: RefObject<HTMLIFrameElement | null>, 
     };
     window.addEventListener('message', onMessage);
     return () => { closed = true; window.removeEventListener('message', onMessage); };
-  }, [frame, id, deviceId, employeeId]);
+  }, [frame, id, deviceId, employeeId, pageKey]);
 }
