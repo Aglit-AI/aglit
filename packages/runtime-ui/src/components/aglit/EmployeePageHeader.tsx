@@ -11,7 +11,7 @@ import { getRememberedProjectsHost, runRouteTransition } from '@/utils/appNaviga
 import React, { useCallback, useRef, useState } from 'react';
 
 import { isBrowserHostedAppHostname } from '@aglit-ai/types';
-import { FolderOpen, ListTodo, Menu, Plus, Search, SquarePen, User, Users } from 'lucide-react';
+import { FolderOpen, ListTodo, Menu, Monitor, Plus, Search, SquarePen, User, Users } from 'lucide-react';
 import { requestConversationSearch } from '@/utils/conversationSearchHandoff';
 import { ChatSearchInput } from '../chat/search/ChatSearchInput';
 
@@ -269,6 +269,15 @@ export function EmployeePageHeader({
     </div>
   ) : null;
 
+  const desktopLink = {
+    href: brandHref ?? newChatHref ?? newTaskHref ?? '#',
+    onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
+      if (!onBrandClick || isModifiedClick(event)) return;
+      event.preventDefault();
+      onBrandClick();
+    },
+  };
+
   const newChat = onNewChat || newChatHref ? (
     <a
       href={newChatHref ?? '#'}
@@ -342,15 +351,7 @@ export function EmployeePageHeader({
       >
         <div className={chatSearch ? 'flex min-w-0 items-center gap-2 xl:gap-4' : 'contents'}>
           <a
-            href={brandHref ?? newChatHref ?? newTaskHref ?? '#'}
-            onClick={event => {
-              const handler = onBrandClick;
-              if (!handler || isModifiedClick(event)) {
-                return;
-              }
-              event.preventDefault();
-              handler();
-            }}
+            {...desktopLink}
             className="aglit-remote-workspace-brand inline-flex h-9 shrink-0 select-none items-center text-inherit no-underline transition hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
             aria-label="Go to Aglit"
           >
@@ -376,6 +377,16 @@ export function EmployeePageHeader({
           ) : null}
           <div className="aglit-remote-workspace-actions aglit-header-segment ml-auto flex shrink-0 items-center">
             {newChat}
+            {newChat && (
+              <a
+                {...desktopLink}
+                className="aglit-remote-header-icon-button no-underline"
+                aria-label="Desktop view"
+                title="Desktop view"
+              >
+                <Monitor className="h-4 w-4" aria-hidden="true" />
+              </a>
+            )}
             {recentChats}
             {notifications}
             {more}
