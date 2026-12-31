@@ -37,7 +37,8 @@ import { AssignedDeviceSelectorHostContext } from '@/components/chat/live-stream
 import { ComposerDeviceSelector } from '@/components/chat/live-stream/ComposerDeviceSelector';
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
 import { expandMiniChat } from '../components/chat/multi-chat/miniChatNavigation';
-import { useOpenWindowedChat, useNewChatAction } from '../components/chat/new-chat/WindowedChatButton';
+import { ChatModelPicker, type ChatModelPickerProps } from '../components/chat/shared/ChatModelPicker';
+import { useNewChatAction } from '../components/chat/new-chat/WindowedChatButton';
 import { workspacePrompts } from '@/components/chat/new-chat/workspacePrompts';
 import { WorkspaceTabs, type Display } from '@/components/chat/new-chat/WorkspaceTabs';
 import { getDeviceEmployeeEmployeeId, toEmployeeNameFromDevice } from '@/components/aglit/RemoteEmployeeSelector.model';
@@ -5088,7 +5089,17 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       setCurrentView,
     ]
   );
-  const { openChatFor, busy: creatingChat } = useOpenWindowedChat();
+  const [panelModel, setPanelModel] = React.useState<{ scope: string; value: ChatModelPickerProps['value'] }>();
+  const panelScope = JSON.stringify([projectScopeKey, chatTarget]);
+  React.useEffect(() => {
+    if (!emptyPanel) setPanelModel(undefined);
+  }, [emptyPanel]);
+  const panelPicker: ChatModelPickerProps = {
+    employeeId: chatTarget ?? '',
+    deviceId: effectiveRemoteDeviceId,
+    value: panelModel?.scope === panelScope ? panelModel.value : undefined,
+    onChange: async value => setPanelModel({ scope: panelScope, value }),
+  };
   const handleNewChat = useNewChatAction(
     chatTarget,
     effectiveRemoteDeviceId,
@@ -5163,7 +5174,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
 
   const projectControls = (
     <NewChatProjectCard
-      employeeSelector={projectEmployeeSelector}
+      employeeSelector={emptyPanel ? undefined : projectEmployeeSelector}
       catalog={projectCatalog}
       deviceSelectorHostRef={setDeviceSelectorHost}
       // Phone peers come from the workspace roster rather than desktop inventory.
@@ -5759,16 +5770,21 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         onSessionIdChange={id => {
                           if (id) openChatViewForSession(id, { employeeId: chatTarget, fullScreen: true });
                         }}
-                        draftModelPicker={{
-                          employeeId: chatTarget, deviceId: effectiveRemoteDeviceId, disabled: creatingChat,
-                          onChange: model => openChatFor(chatTarget, effectiveRemoteDeviceId, agentDisplayName,
-                            { model, onCreated: expandMiniChat }),
-                        }}
-                        headerOverride={({ settingsId }) => <CompactChatHeader
-                          chat={{ sessionId: '', title: '', employeeId: chatTarget, deviceId: effectiveRemoteDeviceId,
-                            participants: [{ id: chatTarget, name: agentDisplayName }] }}
-                          onNewRecipient={expandMiniChat} settingsId={settingsId}
-                        />}
+                        draftWorkingDirectory={selectedProjectDirectory ?? undefined}
+                        draftModelPicker={panelPicker}
+                        headerOverride={({ settingsId, blank }) => <>
+                          <CompactChatHeader
+                            chat={{ sessionId: '', title: '', employeeId: chatTarget, deviceId: effectiveRemoteDeviceId,
+                              participants: [{ id: chatTarget, name: agentDisplayName }] }}
+                            onNewRecipient={expandMiniChat} settingsId={settingsId}
+                          />
+                          {blank && (!settingsId || settingsId === `agent:${chatTarget}`) && (
+                            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 pb-2">
+                              <div className="min-w-0 max-w-full">{projectControls}</div>
+                              <ChatModelPicker {...panelPicker} inline />
+                            </div>
+                          )}
+                        </>}
                       />
                     </div>
                   </React.Suspense>

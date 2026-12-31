@@ -92,6 +92,7 @@ export type ChatDialogProps = {
   /** Hide the standard session header (agent avatar + metadata). */
   hideHeader?: boolean;
   /** Optional header rendered only inside the chat pane, not across the stream row. */
+  draftWorkingDirectory?: string;
   draftModelPicker?: import('../shared/ChatModelPicker').ChatModelPickerProps;
   headerOverride?: ReactNode | ((controls: {
     settingsId: string | null;

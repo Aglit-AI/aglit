@@ -2770,6 +2770,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
   const [startedSessionId, setStartedSessionId] = useState<string | null>(null);
   const { handleStream, queueMessageToSession, appendQueuedMessageLocally } = useChatInput({
+    draftWorkingDirectory: props.draftWorkingDirectory,
+    draftModel: draftModelPicker?.value,
     onTurnStarted: props.waitForFirstTurn ? setStartedSessionId : undefined,
     conversationScope: effectiveRemoteDeviceId
       ? { deviceId: effectiveRemoteDeviceId, employeeId }
