@@ -605,6 +605,9 @@ export class AccountFolderSync {
     let foldersRevision: number | undefined;
     let devicesRevision: number | undefined;
     let providersRevision: number | undefined;
+    // A reconnect replays the current revisions. Keep the last values for
+    // comparison, but fall back to polling if a topic never reports readiness.
+    const awaiting = new Set<'devices' | 'folders' | 'providers'>();
     let emptyProviderLeases = new Map<string, number>();
     let convergenceTimer: ReturnType<typeof setTimeout> | undefined;
     let fallback: ReturnType<typeof setInterval> | undefined;
@@ -669,20 +672,28 @@ export class AccountFolderSync {
     const startFallback = () => {
       if (fallback) return;
       fallback = setInterval(() => {
-        if (foldersRevision === undefined) refreshFolders();
-        if (providersRevision === undefined) refreshProviders();
+        if (foldersRevision === undefined || awaiting.has('devices') || awaiting.has('folders')) refreshFolders();
+        if (providersRevision === undefined || awaiting.has('devices') || awaiting.has('providers')) refreshProviders();
       }, ACCOUNT_FALLBACK_MS + Math.floor(Math.random() * 20_000));
       fallback.unref();
     };
     const unsubscribe = followAccountRevisions(this.storage, notice => {
       if (stopped) return;
-      if (scope !== notice.scope || notice.reconnected) {
+      if (notice.reconnected || scope !== notice.scope) {
+        awaiting.add('devices');
+        awaiting.add('folders');
+        awaiting.add('providers');
+        startFallback();
+      }
+      if (notice.revision) awaiting.delete(notice.revision.topic);
+      // A transport reconnect alone does not change ownership or enrollment.
+      // Roster validation remains independent of this background scheduling.
+      if (scope !== notice.scope) {
         foldersRevision = undefined;
         devicesRevision = undefined;
         providersRevision = undefined;
         emptyProviderLeases = new Map();
         clearTimeout(convergenceTimer);
-        startFallback();
         this.invalidateSnapshot();
         refreshFolders();
         if (scope !== undefined) refreshProviders();
@@ -717,7 +728,7 @@ export class AccountFolderSync {
           refreshProviders();
         }
       }
-      if (foldersRevision !== undefined && providersRevision !== undefined) {
+      if (!awaiting.size && foldersRevision !== undefined && providersRevision !== undefined) {
         clearInterval(fallback);
         fallback = undefined;
       }

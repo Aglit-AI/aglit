@@ -702,7 +702,13 @@ export const useWebRtcLiveStreamViewer = ({
 } => {
   // Keep help readable across automatic retries. A failed login, missing
   // answer or stalled decoder is not evidence of a blocked network path.
-  const [failedPath, setFailedPath] = useState<string | null>(null);
+  // A single ICE failure can recover on the automatic retry. Count only
+  // distinct failed peers, never time spent gathering or checking candidates.
+  const [failedPath, setFailedPath] = useState<{
+    key: string;
+    attempt: number;
+    repeated: boolean;
+  } | null>(null);
   useEffect(() => { setFailedPath(null); }, [webRtcStateKey, sessionId, streamId, deviceId]);
   const [connectionDetails, setConnectionDetails] = useState<NativeConnectionDetails | null>(null);
   useEffect(() => { setConnectionDetails(null); }, [sessionId, streamId]);
@@ -1679,6 +1685,7 @@ export const useWebRtcLiveStreamViewer = ({
         }
         webRtcStartingRef.current = false;
         transientStartupFailureCountRef.current = 0;
+        setFailedPath(null);
         webRtcConnectedRef.current = true;
         setWebRtcConnected(true);
         setWebRtcBootstrapping(false);
@@ -1698,6 +1705,7 @@ export const useWebRtcLiveStreamViewer = ({
         }
         webRtcStartingRef.current = false;
         transientStartupFailureCountRef.current = 0;
+        setFailedPath(null);
         webRtcConnectedRef.current = true;
         setWebRtcConnected(true);
         setWebRtcBootstrapping(false);
@@ -2058,6 +2066,14 @@ export const useWebRtcLiveStreamViewer = ({
         });
       };
 
+      const recordFailedPath = () => {
+        if (peer !== webRtcPeerRef.current || instanceToken !== webRtcInstanceTokenRef.current ||
+            !peer.currentRemoteDescription || peer.iceConnectionState !== 'failed' ||
+            webRtcConnectedRef.current || navigator.onLine === false || !webRtcStateKey) return;
+        setFailedPath(previous => previous?.key === webRtcStateKey && previous.attempt === instanceToken
+          ? previous
+          : { key: webRtcStateKey, attempt: instanceToken, repeated: previous?.key === webRtcStateKey });
+      };
       const recoverTerminalDesktopPeer = (): boolean => {
         if (
           normalizedStreamType !== 'desktop' ||
@@ -2067,8 +2083,7 @@ export const useWebRtcLiveStreamViewer = ({
         ) {
           return false;
         }
-        if (peer.currentRemoteDescription && peer.iceConnectionState === 'failed' &&
-            !webRtcConnectedRef.current && navigator.onLine !== false) setFailedPath(webRtcStateKey);
+        recordFailedPath();
         recordViewerDebugStep('terminal-peer-reconnect', {
           webrtcSessionId,
           connectionState: peer.connectionState,
@@ -2871,9 +2886,7 @@ export const useWebRtcLiveStreamViewer = ({
             connectionState: peer.connectionState,
             handshakeTimeoutMs,
           });
-          const pathFailed = peer.currentRemoteDescription && navigator.onLine !== false &&
-            ['checking', 'failed', 'disconnected'].includes(peer.iceConnectionState);
-          if (pathFailed) setFailedPath(webRtcStateKey);
+          recordFailedPath();
           setWebRtcUnavailableMessage('Direct connection unavailable. Retrying automatically.');
           stopWebRtcViewer({
             reason: 'handshake-timeout',
@@ -4017,7 +4030,7 @@ export const useWebRtcLiveStreamViewer = ({
   }, []);
   return {
     connectionDetails,
-    showNetworkHelp: Boolean(failedPath && failedPath === webRtcStateKey && !webRtcConnected &&
+    showNetworkHelp: Boolean(failedPath?.repeated && failedPath.key === webRtcStateKey && !webRtcConnected &&
       (!webRtcUnavailableMessage || webRtcUnavailableMessage === 'Direct connection unavailable. Retrying automatically.')),
   };
 };
