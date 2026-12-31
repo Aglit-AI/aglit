@@ -4130,12 +4130,21 @@ export class TaskExecutionService {
 
   // A successful hourly turn can leave its original Codex process listening for a
   // reply. Only the next time trigger can reuse it. All other owners still block.
-  private async canReuseHourlyChat(task: Task, sessionId: string, pid: number): Promise<boolean> {
-    if (task.status !== 'active' || task.reportHandoffPolicy !== 'hourly_persistent_chat' ||
+  private async canReuseScheduledChat(task: Task, sessionId: string, pid: number): Promise<boolean> {
+    const trigger = getTimeTrigger(task.trigger);
+    const recurring = !task.reportHandoffPolicy && trigger && trigger.frequency !== 'once';
+    const hourly = task.reportHandoffPolicy === 'hourly_persistent_chat' && trigger?.frequency === 'hourly';
+    if (task.status !== 'active' || (!recurring && !hourly) ||
         task.chatSessionId !== sessionId || task.reassignment || task.waitingReason || task.waitingCondition ||
-        task.trigger?.length !== 1 || getTimeTrigger(task.trigger)?.frequency !== 'hourly' ||
+        task.trigger?.length !== 1 ||
         !(Date.parse(task.nextRunAt ?? '') <= Date.now())) return false;
-    const prior = await this.getLatestTaskRun(task.id);
+    let prior = await this.getLatestTaskRun(task.id);
+    if (recurring && prior?.status === 'running' && prior.chatSessionId === sessionId) {
+      const parked = await this.durableRuntime.get(prior.id);
+      if (parked?.state !== 'paused' || parked.taskId !== task.id ||
+          !await this.finishIdleCodexReply(task, prior, parked)) return false;
+      prior = await this.taskService.getTaskRun(task.id, parked.id);
+    }
     if (!prior || prior.status !== 'succeeded' || prior.chatSessionId !== sessionId) return false;
     const turn = await this.readTaskRunLifecycle(prior, task);
     if (!turn || turn.state !== 'completed' || turn.source !== 'codex' || !turn.turn_id ||
@@ -4180,7 +4189,7 @@ export class TaskExecutionService {
       if (invocationTaskId) {
         if (scheduled && invocationTaskId === task.id && linkedChatSessionId &&
             invocation.sessionId === linkedChatSessionId && invocation.status === 'stopped' &&
-            invocation.awaitingUserMessage && await this.canReuseHourlyChat(task, linkedChatSessionId, invocation.pid)) {
+            invocation.awaitingUserMessage && await this.canReuseScheduledChat(task, linkedChatSessionId, invocation.pid)) {
           continue;
         }
         if (taskKeys.has(invocationTaskId)) {
@@ -7053,14 +7062,14 @@ export class TaskExecutionService {
         dueCandidates[dueCandidates.length - 1].reason = 'scheduling_disabled_refresh';
         continue;
       }
-      // Idle-chat reuse was checked against the original hourly occurrence.
+      // Idle-chat reuse was checked against the original scheduled occurrence.
       // If its binding or schedule changed during admission, reassess on a fresh tick.
-      if (task.reportHandoffPolicy === 'hourly_persistent_chat' &&
+      if (getTimeTrigger(task.trigger) &&
           (launchTask.reportHandoffPolicy !== task.reportHandoffPolicy ||
            launchTask.chatSessionId !== task.chatSessionId || launchTask.nextRunAt !== task.nextRunAt ||
            launchTask.status !== task.status ||
            JSON.stringify(launchTask.trigger) !== JSON.stringify(task.trigger))) {
-        dueCandidates[dueCandidates.length - 1].reason = 'hourly_schedule_changed';
+        dueCandidates[dueCandidates.length - 1].reason = 'schedule_changed';
         continue;
       }
       // A completed occurrence may advance the canonical schedule while the cached task is
@@ -9013,12 +9022,16 @@ export class TaskExecutionService {
     const manual = run.triggerKind === 'manual' && task.status === 'ready_for_review' &&
       !task.reportHandoffPolicy && !task.nextRunAt && !getTimeTrigger(task.trigger);
     const trigger = task.trigger?.length === 1 ? task.trigger[0] : null;
+    const recurring = run.triggerKind === 'time' && !task.reportHandoffPolicy &&
+      task.status === 'active' && trigger?.type === 'time' && trigger.frequency !== 'once' &&
+      Date.parse(task.nextRunAt ?? '') > Date.parse(persisted.startedAt ?? '') &&
+      (run.state === 'paused' || (run.state === 'running' && run.ownerId === this.leaseOwnerId));
     const hourly = run.triggerKind === 'time' && run.ownerId === this.leaseOwnerId &&
       (run.state === 'starting' || (run.state === 'running' && run.providerPid != null)) &&
       task.status === 'active' && task.reportHandoffPolicy === 'hourly_persistent_chat' &&
       trigger?.type === 'time' && trigger.frequency === 'hourly' &&
       Date.parse(task.nextRunAt ?? '') > Date.parse(persisted.startedAt ?? '');
-    if (!sessionId || (!manual && !hourly) || task.chatSessionId !== sessionId ||
+    if (!sessionId || (!manual && !hourly && !recurring) || task.chatSessionId !== sessionId ||
         persisted.chatSessionId !== sessionId || task.reassignment ||
         (run.ownerId && run.ownerId !== this.leaseOwnerId) || getEmailTriggers(task.trigger).length ||
         run.waitReason || run.waitCondition || run.payload?.pipelineId) return false;
@@ -9042,6 +9055,11 @@ export class TaskExecutionService {
     const approvals = container.resolve(PausedToolService);
     await approvals.ensureStorageLoaded();
     if (await this.isPersistedProviderInvocationAlive(sessionId, task.id)) return false;
+    if (recurring) {
+      const path = employeeStoragePath(PathManager.getUserDataPath(), turn.employee_id, 'sessions', sessionId);
+      const todos = readRecoveryTodos(path);
+      if (!todos.length || todos.some(todo => todo.status !== 'completed')) return false;
+    }
     // Check the original owner again after queued writes. The worker checks the
     // exact turn and pending inputs in the same transaction as all three writes.
     return this.taskService.finishIdleChatReply(task, run, turn, () =>

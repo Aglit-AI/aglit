@@ -946,12 +946,16 @@ function idleReplyProjections(row, expected, now) {
     task?.status === 'active' && task.reportHandoffPolicy === 'hourly_persistent_chat' &&
     trigger?.type === 'time' && trigger.frequency === 'hourly' &&
     Date.parse(task.nextRunAt) > row.started_at;
+  const recurring = row.state === 'running' && row.owner_id && row.provider_pid &&
+    row.trigger_kind === 'time' && task?.status === 'active' && !task.reportHandoffPolicy &&
+    !task.reassignment && trigger?.type === 'time' && trigger.frequency !== 'once' &&
+    Date.parse(task.nextRunAt) > Date.parse(run?.startedAt);
   const parked = row.state === 'paused' && !row.owner_id && !row.provider_pid &&
     !row.lease_expires_at && ['manual', 'time'].includes(row.trigger_kind) &&
     task?.status === 'active' && !task.reportHandoffPolicy && !task.reassignment &&
     trigger?.type === 'time' && trigger.frequency !== 'once' &&
     completedAt <= row.updated_at && Date.parse(run?.startedAt) <= completedAt;
-  if (task?.id !== taskId || (row.state === 'paused' ? !parked : !manual && !hourly) ||
+  if (task?.id !== taskId || (row.state === 'paused' ? !parked : !manual && !hourly && !recurring) ||
       task.updatedAt !== expected.taskUpdatedAt || task.chatSessionId !== sessionId ||
       (task.latestRunChatSessionId ?? sessionId) !== sessionId || task.latestRunFinishedAt ||
       !['pending', 'running'].includes(task.latestRunStatus) || run?.id !== row.id ||
@@ -979,8 +983,8 @@ function idleReplyProjections(row, expected, now) {
       AND NOT EXISTS (SELECT 1 FROM verified_chat_input WHERE employee_id = ? AND session_id = ?
         AND pending_input IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM chat_follow_up_dispatch WHERE session_id = ?)
-  `).get(employeeId, sessionId, turnId, completedAt, hourly || parked ? 1 : 0,
-    parked ? Date.parse(run.startedAt) : row.state === 'starting' ? Math.max(row.started_at, row.updated_at) : row.started_at,
+  `).get(employeeId, sessionId, turnId, completedAt, hourly || parked || recurring ? 1 : 0,
+    parked || recurring ? Date.parse(run.startedAt) : row.state === 'starting' ? Math.max(row.started_at, row.updated_at) : row.started_at,
     employeeId, sessionId, employeeId, sessionId, sessionId);
   if (!sameTurn || hasCompetingRun(row)) return null;
   const finishedAt = new Date(completedAt).toISOString();
