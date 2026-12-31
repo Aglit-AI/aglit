@@ -95,7 +95,7 @@ def main():
             for abi in abis:
                 sync_archive(build, abi, restore=True)
     # The native key includes Python and Cargo transport. Match the APK
-    # launcher for the shared ARM64 input without changing other ABI keys.
+    # launcher for the shared ARM64 input and keep its single-job limit.
     prepare = [str(Path(__file__).with_name("android-native-inputs.py")),
                "--build-dir", str(build), "--ndk", args.ndk, "--abis"]
     remaining = abis
@@ -106,7 +106,11 @@ def main():
             **os.environ, "CARGO_NET_GIT_FETCH_WITH_CLI": "true", "CARGO_BUILD_JOBS": "1",
         })
         remaining = [abi for abi in abis if abi != "arm64-v8a"]
-    subprocess.run([sys.executable, *prepare, ",".join(remaining)], check=True)
+    # Cargo's bundled transport repeatedly drops the pinned V8 ICU submodule
+    # on the Mac release runner. Use system Git for the other ABIs as well.
+    # The transport participates in cache validation for each architecture.
+    env = {**os.environ, "CARGO_NET_GIT_FETCH_WITH_CLI": "true"} if pipeline else None
+    subprocess.run([sys.executable, *prepare, ",".join(remaining)], check=True, env=env)
     with native_lock(build):
         for abi in abis:
             sync_archive(build, abi, restore=False)
