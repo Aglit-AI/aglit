@@ -929,7 +929,7 @@ function hasCompetingRun(row) {
 function idleReplyProjections(row, expected, now) {
   const { taskId, sessionId, employeeId, turnId, completedAt } = expected;
   if (row.task_id !== taskId || !sessionId || row.session_id !== sessionId ||
-      !['waiting', 'starting', 'running'].includes(row.state) ||
+      !['waiting', 'starting', 'running', 'paused'].includes(row.state) ||
       row.state !== expected.state || row.owner_id !== expected.ownerId ||
       row.attempt !== expected.attempt || row.updated_at !== expected.updatedAt ||
       row.provider_pid !== expected.providerPid || row.lease_expires_at !== expected.leaseExpiresAt ||
@@ -946,7 +946,12 @@ function idleReplyProjections(row, expected, now) {
     task?.status === 'active' && task.reportHandoffPolicy === 'hourly_persistent_chat' &&
     trigger?.type === 'time' && trigger.frequency === 'hourly' &&
     Date.parse(task.nextRunAt) > row.started_at;
-  if (task?.id !== taskId || (!manual && !hourly) ||
+  const parked = row.state === 'paused' && !row.owner_id && !row.provider_pid &&
+    !row.lease_expires_at && ['manual', 'time'].includes(row.trigger_kind) &&
+    task?.status === 'active' && !task.reportHandoffPolicy && !task.reassignment &&
+    trigger?.type === 'time' && trigger.frequency !== 'once' &&
+    completedAt <= row.updated_at && Date.parse(run?.startedAt) <= completedAt;
+  if (task?.id !== taskId || (row.state === 'paused' ? !parked : !manual && !hourly) ||
       task.updatedAt !== expected.taskUpdatedAt || task.chatSessionId !== sessionId ||
       (task.latestRunChatSessionId ?? sessionId) !== sessionId || task.latestRunFinishedAt ||
       !['pending', 'running'].includes(task.latestRunStatus) || run?.id !== row.id ||
@@ -974,8 +979,8 @@ function idleReplyProjections(row, expected, now) {
       AND NOT EXISTS (SELECT 1 FROM verified_chat_input WHERE employee_id = ? AND session_id = ?
         AND pending_input IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM chat_follow_up_dispatch WHERE session_id = ?)
-  `).get(employeeId, sessionId, turnId, completedAt, hourly ? 1 : 0,
-    row.state === 'starting' ? Math.max(row.started_at, row.updated_at) : row.started_at,
+  `).get(employeeId, sessionId, turnId, completedAt, hourly || parked ? 1 : 0,
+    parked ? Date.parse(run.startedAt) : row.state === 'starting' ? Math.max(row.started_at, row.updated_at) : row.started_at,
     employeeId, sessionId, employeeId, sessionId, sessionId);
   if (!sameTurn || hasCompetingRun(row)) return null;
   const finishedAt = new Date(completedAt).toISOString();
