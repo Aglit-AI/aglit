@@ -182,7 +182,7 @@ import java.util.concurrent.atomic.AtomicLong
   private external fun nativePoolTake(nonce: String): String
   private external fun nativePoolSend(nonce: String, id: Long, chunk: String, status: Int): Boolean
   private external fun nativePoolStop(nonce: String)
-  private val available = try { System.loadLibrary("aglit_mobile_codex_jni"); nativeProxyAvailable() } catch (error: UnsatisfiedLinkError) {
+  private val available = try { MobileNativeEngine.linked && nativeProxyAvailable() } catch (error: UnsatisfiedLinkError) {
     android.util.Log.w("MobileProviderProxy", "Native OAuth library unavailable", error); false
   }
   override fun getName() = "MobileProviderProxyModule"
