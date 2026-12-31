@@ -573,6 +573,7 @@ function createExternalNodeService(deps,options){
       const laneOf=item=>item.nodeKey.slice(0,Math.max(0,item.nodeKey.lastIndexOf('/')));
       // Until its definition is read, a step carries the definition's package.
       const packageKnown=item=>item.packageResolved===true||item.executionStarted===true;
+      const { needsNativeCliAcceptance } = require('./pipeline-cli-origin-acceptance.cjs');
       const retainedTarget=()=>index.active.find(id=>{
         if(id===row.id)return false;
         const active=readRow(id),activeGrant=authorization(active.authorizationId,true);
@@ -585,6 +586,11 @@ function createExternalNodeService(deps,options){
         const otherLane=sameDefinition&&laneOf(active)!==laneOf(row);
         const sharedSource=sameDefinition&&!otherLane;
         const samePackage=active.packagePath===row.packagePath&&(!otherLane||packageKnown(active)&&packageKnown(row));
+        // Mac verification and Windows CLI publication can land on this same
+        // runner. Both need the unique run+commit admission read even when their
+        // packages differ. Recheck after resolving the command's actual package.
+        const sameAdmission=active.runId===row.runId&&active.sourceCommit===row.sourceCommit&&
+          needsNativeCliAcceptance(active)&&needsNativeCliAcceptance(row);
         // A newly queued request has not started source preparation. Preserve
         // FIFO order without letting it invalidate the owner already preparing.
         const queued=active.status==='waiting'||active.status==='preparing'&&!active.preparationStartedAt;
@@ -593,7 +599,7 @@ function createExternalNodeService(deps,options){
         const hotfix=item=>item.runOrigin==='hotfix';
         const earlier=hotfix(active)!==hotfix(row)?hotfix(active):index.active.indexOf(id)<index.active.indexOf(row.id);
         return (active.custodyReleasePending||!queued||earlier)&&
-          (sharedSource||samePackage)&&deps.repositoryIdentity(activeGrant.repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
+          (sharedSource||samePackage||sameAdmission)&&deps.repositoryIdentity(activeGrant.repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
       });
       const waitForTarget=()=>{
        const blockingId=retainedTarget();
@@ -797,12 +803,11 @@ function createExternalNodeService(deps,options){
     closed(input,['runId','sourceCommit']);if(!uuid.test(input.runId||'')||!/^[a-f0-9]{40}$/.test(input.sourceCommit||''))throw Error('Invalid native CLI acceptance input');
     init();
     // Queued rows share the run and commit, but only the running command has native custody.
-    const { isPublicationCommand } = require('./pipeline-cli-origin-acceptance.cjs');
+    const { needsNativeCliAcceptance } = require('./pipeline-cli-origin-acceptance.cjs');
     const rows = index.active.map(readRow).filter(row =>
       row.runId === input.runId && row.sourceCommit === input.sourceCommit && row.kind === 'command' &&
       row.status === 'running' && row.executionStarted === true && row.closureConfirmed !== true &&
-      (row.packagePath === 'packages/cli' && ['deploy', 'deploy:verify-production'].includes(row.command) ||
-        isPublicationCommand(row.packagePath, row.command)));
+      needsNativeCliAcceptance(row));
     if(rows.length!==1)throw Error('Unique original native CLI promotion unavailable');const row=rows[0],grant=authorization(row.authorizationId);
     async function current(){
       const fresh=readRow(row.id);verify(authorization(row.authorizationId),row.verified);
