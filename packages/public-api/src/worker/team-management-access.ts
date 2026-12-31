@@ -1,4 +1,5 @@
 import type { Context } from 'hono';
+import { isStoreReviewer } from './review-login-accounts';
 import type { SessionPrincipal } from '../services/authorization-service';
 
 export function hasHumanAccountSession(c: Context): boolean {
@@ -35,6 +36,7 @@ export function getTeamManagementActor(c: Context): TeamManagementActor | undefi
       !auth.actor?.id || !auth.actor.email || auth.actor.id !== auth.subject?.id ||
       auth.actor.email.trim().toLowerCase() !== auth.subject?.email?.trim().toLowerCase()) return;
   const email = auth.actor.email.trim().toLowerCase();
+  if (isStoreReviewer(c.env, email)) return;
   return { userId: (c.get('authenticatedUser') as { registeredUserId?: string } | undefined)?.registeredUserId || auth.actor.id, email };
 }
 /** Must run after consolidated requireAuth; a role, host or claimed email never authenticates a user. */

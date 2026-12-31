@@ -36,7 +36,7 @@ import { loadCurrentDeviceTelemetries, writeCurrentDeviceTelemetry } from './dev
 import { authorizedDevicesInTeam } from './remote-access/team-device-access';
 import { globalRemoteDeviceKey } from './global-device-registration-key';
 import {
-  isNoDeviceReviewLoginEmail,
+  isStoreReviewer, reviewDeviceScope, reviewSessionExpired,
 } from './review-login-accounts';
 
 import {
@@ -229,6 +229,7 @@ interface Env extends DeploymentEnv, GoogleAnalyticsEventsEnv, HostedRelayBindin
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
   AGLIT_APP_REVIEW_LOGIN_EXPIRES_AT?: string;
   AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL?: string;
+  AGLIT_APP_REVIEW_DEVICE_IDS?: string;
   AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   SESSION_HMAC_SECRET?: string;
@@ -1682,8 +1683,8 @@ const withImplicitCompanyMembership = async (
   authenticatedUser: AuthenticatedContextUser,
   memberships: CompanyMembershipScopeRecord[]
 ): Promise<CompanyMembershipScopeRecord[]> => {
-  // Keep the empty-account review identity out of domain-wide shared device access.
-  if (isNoDeviceReviewLoginEmail(env, authenticatedUser.email?.trim().toLowerCase() || '')) {
+  // Reviewer accounts must never inherit access from their email domain.
+  if (isStoreReviewer(env, authenticatedUser.email ?? '')) {
     return memberships;
   }
   const companyId = normalizeCompanyDomain(getEmailDomain(authenticatedUser.email));
@@ -2326,6 +2327,15 @@ const setAuthenticatedContext = (
 
 // Authentication middleware (for protected routes)
 export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
+  const continueSession = async () => {
+    const actor = c.get('authenticatedActor') as AuthenticatedContextUser | undefined;
+    const subject = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    if (reviewSessionExpired(c.env, actor?.email ?? '') || reviewSessionExpired(c.env, subject?.email ?? '')) {
+      c.res = c.json({ error: 'Review access has ended.' }, 401);
+      return;
+    }
+    await next();
+  };
   const bearerToken = extractBearerToken(c);
   if (
     (bearerToken?.startsWith('aglit_model_proxy_v1.') ||
@@ -2339,7 +2349,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   }
 
   if (c.get('authenticatedUser')) {
-    await next();
+    await continueSession();
     return;
   }
 
@@ -2388,7 +2398,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
       isImpersonating: false,
       source: 'model-proxy-token',
     });
-    await next();
+    await continueSession();
     return;
   }
 
@@ -2477,7 +2487,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
         { sessionId, csrfToken: session.csrfToken }
       );
 
-      await next();
+      await continueSession();
       return;
     }
   }
@@ -2536,7 +2546,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
         }
       );
 
-      await next();
+      await continueSession();
       return;
     }
   }
@@ -2633,7 +2643,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
     source: 'oauth-token',
   });
 
-  await next();
+  await continueSession();
 };
 
 // ======================================================================// USER MANAGEMENT ROUTES
@@ -6054,6 +6064,7 @@ userManagementApiOnlyApp.get('/me/project-devices/:deviceId', requireAuth, async
 app.delete('/me/devices/:deviceId', requireAuth, clearSharedDeviceLists, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    if (isStoreReviewer(c.env, authenticatedUser?.email ?? '')) return c.json({ error: 'Review access is restricted' }, 403);
 
     if (!authenticatedUser?.id) {
       return c.json(
@@ -6605,7 +6616,8 @@ export const authorizeChatStarDevices = async (
   const authorized = new Set<string>();
   if (!user?.id || !deviceIds.length) return authorized;
   const subject = resolveCurrentDeviceSubject(c, user);
-  const pending = new Set(deviceIds);
+  const scope = reviewDeviceScope(c.env, subject.email ?? '');
+  const pending = new Set(deviceIds.filter(id => !scope || scope.has(id)));
   const shared = (await getAccountTeamDeviceCatalog(c.env, subject, pending)).devices;
   for (const device of shared) {
     if (pending.delete(device.deviceId)) authorized.add(device.deviceId);

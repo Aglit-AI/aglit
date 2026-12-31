@@ -189,8 +189,12 @@ a review window, supply private runtime secrets `AGLIT_APP_REVIEW_LOGIN_EMAILS`
 the code stops working then. Extend it by changing the date and releasing the Public
 API. Thirty wrong codes for one review account in a day also turn it off until the
 day's window ends.
-The optional `AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL` must name an account in that
-list to exclude it from implicit company device access. Never put values in
+Reviewers do not inherit company access by email domain. Before rollout, set the private
+`AGLIT_APP_REVIEW_DEVICE_IDS` binding to comma-separated IDs of isolated demo computers.
+Only explicitly granted team devices in that list are eligible. An empty list denies all
+team devices. Set `AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL` for a reviewer with no devices.
+Keep reviewer emails configured during code rotation and until existing sessions are revoked.
+Remove team grants and revoke sessions before retiring an identity. Never put values in
 source, tracked configuration, package artifacts or logs. Use a newly rotated
 code when enabling review access; the retired hardcoded code must not be reused.
 Removing the bindings disables fixed review login. Invite QA remains separately

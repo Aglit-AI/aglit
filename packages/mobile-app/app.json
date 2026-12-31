@@ -44,7 +44,6 @@
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": false,
           "NSAllowsLocalNetworking": true,
-          "NSAllowsArbitraryLoadsInWebContent": true,
           "NSExceptionDomains": {
             "localhost": {
               "NSExceptionAllowsInsecureHTTPLoads": true,
@@ -60,7 +59,7 @@
         "NSMicrophoneUsageDescription": "Aglit AI needs microphone access for voice input and recording features in your agents.",
         "NSCameraUsageDescription": "Aglit AI needs camera access for photo and video capture features in your agents.",
         "NSPhotoLibraryAddUsageDescription": "Aglit AI saves images to Photos when you ask.",
-        "NSLocalNetworkUsageDescription": "Aglit AI connects to the local development server on your network for physical-device testing and Fast Refresh.",
+        "NSLocalNetworkUsageDescription": "Aglit uses your local network to connect directly to your paired computers for desktop streaming and file access.",
         "ITSAppUsesNonExemptEncryption": false,
         "NSSupportsLiveActivities": true,
         "UIBackgroundModes": [

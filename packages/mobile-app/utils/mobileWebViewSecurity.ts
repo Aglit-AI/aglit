@@ -50,9 +50,12 @@ type MobileNavigationRequest = {
 
 // Preview origins may render in a child frame only. Never use this list for
 // bridge messages, bootstrap injection, or top-level navigation.
-const projectPreviewOrigins = new Set([
-  'https://world.dev.aglit.ai',
-  'https://world.aglit.ai',
+const projectPreviewOrigins = new Map([
+  ['https://console.aglit.ai', 'https://world.aglit.ai'],
+  ['https://console.staging.aglit.ai', 'https://world.dev.aglit.ai'],
+  ['https://staging.aglit.ai', 'https://world.dev.aglit.ai'],
+  ['https://console.dev.aglit.ai', 'https://world.dev.aglit.ai'],
+  ['https://dev.aglit.ai', 'https://world.dev.aglit.ai'],
 ]);
 
 export function mobileWebNavigationDecision(
@@ -62,7 +65,7 @@ export function mobileWebNavigationDecision(
   if (isTrustedMobileWebUrl(request.url, trustedOrigin)) return 'allow';
   if (request.isTopFrame === false && isTrustedMobileWebUrl(request.mainDocumentURL, trustedOrigin)) {
     const page = externalMobileWebUrl(request.url);
-    if (page && projectPreviewOrigins.has(new URL(page).origin)) return 'allow';
+    if (page && projectPreviewOrigins.get(trustedOrigin) === new URL(page).origin) return 'allow';
   }
   return request.isTopFrame !== false &&
     request.navigationType === 'click' &&

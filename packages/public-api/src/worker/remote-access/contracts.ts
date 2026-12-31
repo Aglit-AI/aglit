@@ -179,6 +179,8 @@ export interface RemoteChatEnv extends PrivateDeviceTransportEnv {
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
   AGLIT_APP_REVIEW_LOGIN_EXPIRES_AT?: string;
+  AGLIT_APP_REVIEW_DEVICE_IDS?: string;
+  AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL?: string;
   AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string;
 }
 

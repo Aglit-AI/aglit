@@ -4,8 +4,9 @@ import { teamsForDevice, type TeamDefinition } from '../team-access-catalog';
 import { teamEnrollmentOwner } from '../team-access-catalog-shared';
 import { requestTeamPolicy, type TeamAccessEnv } from '../team-access-state';
 import { teamExtension, type RequestTeamAccess } from '../team-extension';
+import { reviewDeviceScope, type ReviewLoginEnv } from '../review-login-accounts';
 
-type Env = TeamAccessEnv & ComputerIdentityEnv;
+type Env = TeamAccessEnv & ComputerIdentityEnv & ReviewLoginEnv;
 type OwnedEndpoint = { deviceId: string; ownerUserId: string };
 
 /** The one team two of the same account's computers share. */
@@ -38,7 +39,8 @@ export async function commonDeviceTeam(env: TeamAccessEnv, source: OwnedEndpoint
 /** Both current membership and the computer's current account owner must match. */
 export async function authorizedDeviceRolesInTeam(env: Env, team: TeamDefinition, deviceIds: string[], email: string): Promise<Map<string, TeamRole>> {
   const allowed = new Map<string, TeamRole>();
-  const ids = deviceIds.filter(id => team.deviceIds.includes(id));
+  const scope = reviewDeviceScope(env, email);
+  const ids = deviceIds.filter(id => team.deviceIds.includes(id) && (!scope || scope.has(id)));
   for (let offset = 0; offset < ids.length; offset += 50) {
     const batch = ids.slice(offset, offset + 50);
     const result = await requestTeamPolicy<{ authorizedDeviceIds: string[]; role?: TeamRole }>(env, team, {
@@ -48,7 +50,7 @@ export async function authorizedDeviceRolesInTeam(env: Env, team: TeamDefinition
       throw new Error('Invalid team authorization response');
     if (!result.authorizedDeviceIds.length) continue;
     if (!isTeamRole(result.role)) throw new Error('Missing authorized team role');
-    const role = result.role;
+    const role = scope && result.role === 'team_admin' ? 'operator' : result.role;
     const identities = await enrolledComputerIdentities(env, result.authorizedDeviceIds);
     for (const identity of identities) if (identity && identity.ownerUserId === teamEnrollmentOwner(team, identity.deviceId)) allowed.set(identity.deviceId, role);
   }
