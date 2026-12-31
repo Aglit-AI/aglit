@@ -739,8 +739,8 @@ async function requestScopedRemote<T>(
     desktopAdmissions.set(pending, generation);
     desktopAdmissions.set(result, generation);
   }
-  if (method === 'POST' && pathname === buildRuntimeApiPath(RuntimeApiEndpoint.INIT_SESSION, {}, 'remote') &&
-      result?.success !== false) {
+  if (method === 'POST' && result?.success !== false &&
+      (pathname === '/chats/init' || pathname === buildRuntimeApiPath(RuntimeApiEndpoint.INIT_SESSION, {}, 'remote'))) {
     rememberDelegatedChat(response.headers, scope.deviceId, result?.sessionId);
   }
   const chatRead = options?.protectedChatRead;
