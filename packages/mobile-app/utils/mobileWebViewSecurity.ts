@@ -41,11 +41,29 @@ export function externalMobileWebUrl(value: unknown): string | null {
   }
 }
 
+type MobileNavigationRequest = {
+  url?: unknown;
+  navigationType?: string;
+  isTopFrame?: boolean;
+  mainDocumentURL?: string;
+};
+
+// Preview origins may render in a child frame only. Never use this list for
+// bridge messages, bootstrap injection, or top-level navigation.
+const projectPreviewOrigins = new Set([
+  'https://world.dev.aglit.ai',
+  'https://world.aglit.ai',
+]);
+
 export function mobileWebNavigationDecision(
-  request: { url?: unknown; navigationType?: string; isTopFrame?: boolean },
+  request: MobileNavigationRequest,
   trustedOrigin: string
 ): 'allow' | 'external' | 'block' {
   if (isTrustedMobileWebUrl(request.url, trustedOrigin)) return 'allow';
+  if (request.isTopFrame === false && isTrustedMobileWebUrl(request.mainDocumentURL, trustedOrigin)) {
+    const page = externalMobileWebUrl(request.url);
+    if (page && projectPreviewOrigins.has(new URL(page).origin)) return 'allow';
+  }
   return request.isTopFrame !== false &&
     request.navigationType === 'click' &&
     externalMobileWebUrl(request.url)
@@ -59,7 +77,7 @@ export function mobileWebNavigationDecision(
  * Child frames retain their existing origin policy.
  */
 export function retainedMobileWebNavigationDecision(
-  request: { url?: unknown; navigationType?: string; isTopFrame?: boolean },
+  request: MobileNavigationRequest,
   trustedOrigin: string,
   documentReady: boolean
 ): 'allow' | 'route' | 'external' | 'block' {

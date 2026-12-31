@@ -6651,6 +6651,7 @@ export class TaskExecutionService {
           PathManager.getUserDataPath(), employeeId, 'sessions', sessionId
         );
         const todos = readRecoveryTodos(sessionPath);
+        if (terminal === 'completed' && await this.finishParkedOccurrence(task, run)) continue;
         const openTodos = createHash('sha256').update(JSON.stringify(
           todos.filter(todo => todo.status === 'pending' || todo.status === 'in_progress')
             .map(todo => todo.content)
@@ -7349,6 +7350,36 @@ export class TaskExecutionService {
    * returns, and leaves `nextRunAt` due forever. A wait condition or a user pause still owns its
    * row: then only the stale request is cleared.
    */
+  // A provider can exit after persisting completion but before releasing its
+  // queue row. Reconcile only that occurrence, never resume a paused provider.
+  private async finishParkedOccurrence(task: Task, run: DurableTaskRun): Promise<boolean> {
+    const sessionId = run.sessionId;
+    const trigger = task.trigger?.length === 1 ? getTimeTrigger(task.trigger) : null;
+    if (!trigger || trigger.frequency === 'once' || task.reportHandoffPolicy || task.reassignment ||
+        task.status !== 'active' || !sessionId || task.chatSessionId !== sessionId ||
+        run.taskId !== task.id || run.state !== 'paused' || run.ownerId || run.providerPid ||
+        run.leaseExpiresAt || run.waitCondition || run.waitReason || run.payload?.pipelineId) return false;
+    const persisted = await this.taskService.getTaskRun(task.id, run.id);
+    if (!persisted || persisted.chatSessionId !== sessionId ||
+        await this.isTaskRunProviderActive(persisted)) return false;
+    const turn = await this.readTaskRunLifecycle(persisted, task);
+    if (turn?.state !== 'completed' || turn.source !== 'codex' || turn.session_id !== sessionId ||
+        !turn.turn_id || !(turn.started_at >= Date.parse(persisted.startedAt ?? '')) ||
+        turn.updated_at > run.updatedAt) return false;
+    const path = employeeStoragePath(PathManager.getUserDataPath(), turn.employee_id, 'sessions', sessionId);
+    return this.taskService.finishIdleChatReply(task, run, turn, () => {
+      const config = readSessionConfig(path);
+      const todos = readRecoveryTodos(path);
+      return config?.taskId === task.id && config.taskRunId === run.id &&
+        config.employeeId === turn.employee_id && config.terminalReason === 'completed' &&
+        !config.pausedByUser && !config.pausedAction && !config.pauseReason &&
+        !config.pendingApprovals?.length && !wasSessionUserCancelled(sessionId) &&
+        !this.pendingUserMessageService.hasPending(sessionId) &&
+        !getResidentProviderInvocations().some(owner => owner.sessionId === sessionId || owner.streamId === sessionId) &&
+        todos.length > 0 && todos.every(todo => todo.status === 'completed');
+    });
+  }
+
   private async continueScheduledPausedRun(
     task: Task,
     durableRun: DurableTaskRun,
@@ -7692,6 +7723,11 @@ export class TaskExecutionService {
       (durableRun.taskId !== task.id || durableRun.sessionId !== canonicalReportSessionId)
     ) {
       throw new Error(`Persistent task ${task.id} durable run does not own its canonical chat`);
+    }
+    if (deduplicated && triggerSource === 'time' && !options?.runtime?.runId &&
+        durableRun.state === 'paused' && await this.finishParkedOccurrence(persistedTask, durableRun)) {
+      // Keep the original trigger key so concurrent schedulers share one launch.
+      ({ run: durableRun, deduplicated } = await this.taskRunEnqueue.enqueue(enqueueRequest));
     }
     if (deduplicated) {
       if (durableRun.state === 'paused') {
@@ -8244,7 +8280,8 @@ export class TaskExecutionService {
       task.status === 'active' &&
       task.reportHandoffPolicy === 'hourly_persistent_chat' &&
       isSupportedPersistentReportTrigger(getTimeTrigger(task.trigger));
-    if (persistentHourlyReport) {
+    const schedule = getTimeTrigger(task.trigger);
+    if (persistentHourlyReport || (task.status === 'active' && schedule && schedule.frequency !== 'once')) {
       // Keep a due occurrence pending behind the single-flight run. If an older generation
       // already cleared it, retain one catch-up rather than silently skipping that hour.
       if (!task.nextRunAt) {
@@ -9681,7 +9718,10 @@ export class TaskExecutionService {
     const existing = task.nextRunAt ? new Date(task.nextRunAt) : null;
     if (existing && Number.isFinite(existing.getTime())) {
       if (
-        existing <= now &&
+        // A normal poll arrives after the scheduled instant. Only skip genuinely
+        // missed occurrences, never the one this poll is meant to dispatch.
+        (timeTrigger.frequency === 'once' ? existing <= now :
+          now.getTime() - existing.getTime() > this.intervalMs * 2) &&
         timeTrigger.runOnNextAvailability !== true &&
         task.reportHandoffPolicy !== 'hourly_persistent_chat'
       ) {
