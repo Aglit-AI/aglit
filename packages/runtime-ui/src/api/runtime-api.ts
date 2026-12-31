@@ -1,5 +1,6 @@
 import { remoteSignInDeviceLabelHeaders } from '../utils/remoteSignInDeviceLabel';
 import { deviceFetch } from './device-channel';
+import { isDelegatedChat, rememberDelegatedChat } from './delegated-chat';
 import { desktopUpdateDelay, desktopUpdateError } from '../utils/desktopUpdate';
 import { logRemoteAuthDiagnostic } from '@aglit-ai/public-api-client/browser-device-identity';
 import { nativeWorkspaceRequestScope } from '../stores/nativeWorkspaceStore';
@@ -2951,6 +2952,11 @@ const makeRequest = async <T>(
     throw error;
   }
 
+  if (isRemoteSessionContext && method === 'POST' && getRetryRoutePath(path) === '/chats/init' &&
+      parsedBody?.success !== false) {
+    assertRequestScope();
+    rememberDelegatedChat(response.headers, new URL(url, window.location.origin).searchParams.get('deviceId'), parsedBody?.sessionId);
+  }
   if (chatRead && readAccount) {
     const conversation = (parsedBody?.conversation ?? parsedBody?.chat) as SessionConversation | undefined;
     const relayed = chatRead.handoffTarget;
@@ -5002,9 +5008,11 @@ export class RuntimeAPI {
       throw new Error('Message is required');
     }
 
-    if (mobileNativeRuntimeBridge()) {
-      // The phone owns durable acceptance and steering on its original native
-      // thread. Its stream route also provides a JSON acknowledgement.
+    // Delegators can submit only the idempotent opening text on the stream
+    // route. The ordinary pending-message queue requires operator access.
+    const delegated = this.context === 'remote' && isDelegatedChat(options?.deviceId, targetSessionId);
+    if (mobileNativeRuntimeBridge() || delegated) {
+      if (delegated && !options?.clientMessageId) throw new Error('The opening message needs a delivery ID.');
       const deviceId = options?.deviceId?.trim();
       const path = deviceId ? `/chats/stream?deviceId=${encodeURIComponent(deviceId)}` : '/chats/stream';
       return makeRequest<{ success: boolean; sessionId?: string }>(this.context, 'POST', path, {

@@ -3,6 +3,7 @@ import type { Context, Next } from 'hono';
 import { accountPasskeyId, accountPasskeyPolicy, passkeyRequest } from '../services/passkey-service';
 import type { AuthorizationService, AuthSession } from '../services/authorization-service';
 import { provisionLoginTeam } from './team-access-catalog';
+import { isStoreReviewer } from './review-login-accounts';
 import { passkeyPage } from './passkey-page';
 const ticketPattern = /^([a-f0-9]{64})\.([a-f0-9-]{36})\.([a-f0-9-]{36})$/;
 const PREFIX = '/api/users/auth/passkeys/';
@@ -123,6 +124,8 @@ export async function handlePasskeyAccount(c: Context) {
     const { enabled, count } = await accountPasskeyPolicy(c.env, session.email, session);
     return c.json({ enabled, count });
   }
+  if (isStoreReviewer(c.env, session.email))
+    return c.json({ error: 'Review access is restricted' }, 403);
   if (session.principal !== 'human')
     return c.json({ error: 'Sign in on your own device to change account passkeys.' }, 403);
   if (!await parse(c, [])) return c.json({ error: 'Invalid request' }, 400);

@@ -50,7 +50,7 @@ export async function authorizedDeviceRolesInTeam(env: Env, team: TeamDefinition
       throw new Error('Invalid team authorization response');
     if (!result.authorizedDeviceIds.length) continue;
     if (!isTeamRole(result.role)) throw new Error('Missing authorized team role');
-    const role = scope && result.role === 'team_admin' ? 'operator' : result.role;
+    const role = scope && result.role !== 'viewer' ? 'delegator' : result.role;
     const identities = await enrolledComputerIdentities(env, result.authorizedDeviceIds);
     for (const identity of identities) if (identity && identity.ownerUserId === teamEnrollmentOwner(team, identity.deviceId)) allowed.set(identity.deviceId, role);
   }

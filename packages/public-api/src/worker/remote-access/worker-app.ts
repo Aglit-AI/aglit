@@ -1250,7 +1250,13 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
     const viewerEmail = viewer.email ?? '';
     if (reviewSessionExpired(env, viewerEmail)) return c.json({ error: 'review_access_ended' }, 401);
     const reviewScope = reviewDeviceScope(env, viewerEmail);
-    if (reviewScope && (ownerOnlySsh || pipelineCatalog || /^\/remote-access\/api\/pipelines(?:\/|$)/i.test(inputs.pathname)))
+    // Only a direct human sign-in may use the isolated store demo. No impersonation,
+    // computer credentials, OAuth tokens or cross-account sessions.
+    if (reviewScope && (principal.mechanism !== 'session' || principal.transport === 'bearer' ||
+        sessionComputerId || principal.actor.id !== viewer.id ||
+        principal.actor.email.trim().toLowerCase() !== viewerEmail.trim().toLowerCase() ||
+        (inputs.isAuth && c.req.method !== 'GET' && c.req.method !== 'POST') ||
+        ownerOnlySsh || pipelineCatalog || /^\/remote-access\/api\/pipelines(?:\/|$)/i.test(inputs.pathname)))
       return c.json({ error: 'review_access_restricted' }, 403);
     const userId = viewer.registeredUserId || viewer.id;
     if (!userId) return c.json({ error: 'auth_required' }, 401);
@@ -1300,14 +1306,15 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         const [owned, identity] = await Promise.all([
           loadOwned(), enrolledComputerIdentity(env, deviceId),
         ]);
-        const ownedDevice = identity?.ownerUserId === userId ? owned?.devices?.find(device =>
+        const ownedDevice = !reviewScope && identity?.ownerUserId === userId ? owned?.devices?.find(device =>
           remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
         // A computer session reaches a teammate's computer only through the signed peer policy above.
         const projectTunnel = signedPeer && projectRequest;
-        // Team membership alone never admits a browser or bearer token. The
-        // enrolled computer must prove its key, current network and exact request.
-        const shared = signedPeer && (!ownerOnlySsh || projectTunnel) && !ownedDevice &&
-          (await teamAccess.devices([deviceId])).has(deviceId);
+        // Only the single store demo can be shared with a fresh reviewer phone.
+        // Require an independently authorized, restricted team role even for its owner.
+        const shared = (signedPeer || !!reviewScope) && (!ownerOnlySsh || projectTunnel) && !ownedDevice &&
+          (await teamAccess.devices([deviceId])).has(deviceId) &&
+          (!reviewScope || isRestrictedTeamRole(teamAccess.role(deviceId)));
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
         const record = await registration ?? ownedDevice ?? null;
         const device = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
@@ -1329,6 +1336,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         c.req.header('x-aglit-bootstrap-version') === '2';
       for (const id of requestedDevices) {
         if (await authorizeDevice(id)) continue;
+        // Preserve stale-cookie recovery on the root page without exposing scope details.
+        if (reviewScope) return c.json({ error: 'device_forbidden' }, 403);
         if (sealedAuthPost) {
           const now = Date.now();
           if (now - lastBootstrapScopeWarning[deniedScope] >= 60_000) {
@@ -1369,7 +1378,9 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           : ownedDevices;
         // Personal pickers do not enumerate teammates or perform per-team lookups.
         // A verified peer request above can only add its explicit target.
-        const candidates = mergeUniqueDevicesById(selectableOwned);
+        const candidates = reviewScope
+          ? Array.from(reviewScope, deviceId => ({ deviceId }))
+          : mergeUniqueDevicesById(selectableOwned);
         // A page bootstrap checks the full roster. Overlap independent KV reads
         // within bounded batches while retaining the original candidate order.
         for (let offset = 0; offset < candidates.length; offset += 8) {
@@ -1398,6 +1409,11 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const selectedRecord = deviceId ? [...records.entries()].find(([id]) => remoteDeviceIdsMatch(id, deviceId))?.[1] ?? null : null;
       const role = deviceId && !ownerDevices.has(deviceId) ? teamAccess.role(deviceId) : undefined;
       const restrictedTeamRole = isRestrictedTeamRole(role) ? role : undefined;
+      if (reviewScope && !restrictedTeamRole && !inputs.isDocument && !(inputs.isAuth && c.req.method === 'GET'))
+        return c.json({ error: 'review_device_required' }, 403);
+      // Review does not need generic tool execution, project contents or task lists.
+      if (reviewScope && /^\/remote-access\/api\/(?:agents\/[^/]+\/)?(?:tools|projects|tasks)(?:\/|$)/i.test(inputs.pathname))
+        return c.json({ error: 'review_access_restricted' }, 403);
       if (restrictedTeamRole && !inputs.isDocument && !inputs.isAuth &&
           !teamExtension()?.relay.allowsRestrictedRoute(restrictedTeamRole, c.req.method, inputs.pathname))
         return c.json({ error: 'team_role_forbidden' }, 403);
@@ -3572,6 +3588,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
 
       const mutableHeaders = normalizeProxiedResponseHeaders(response.headers);
+      // Only this authenticated gateway may describe the effective role for the new chat.
+      mutableHeaders.delete('X-Aglit-Chat-Role');
+      if (context.restrictedTeamRole === 'delegator' && method === 'POST' && response.ok &&
+          creationPath === `${REMOTE_API_PREFIX}/chats/init`) {
+        mutableHeaders.set('X-Aglit-Chat-Role', 'delegator');
+        mutableHeaders.set('Cache-Control', 'private, no-store');
+      }
       if (currentAgentBaseUrl) {
         mutableHeaders.set('x-aglit-proxied-origin', currentAgentBaseUrl);
       }
@@ -3707,6 +3730,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
       applySecurityHeaders(mutableHeaders, nonce, allowedOriginsForCookie);
       applyCorsHeaders(mutableHeaders, requestOrigin, env);
+      if (mutableHeaders.has('X-Aglit-Chat-Role'))
+        mutableHeaders.append('Access-Control-Expose-Headers', 'X-Aglit-Chat-Role');
       if (context.inputs.target.employeeId) {
         setAgentContextCookie(mutableHeaders, employeeId, hasDevOrigins(allowedOriginsForCookie));
       }

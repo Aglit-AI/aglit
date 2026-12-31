@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
 
+import { saveChatModelSelection } from '../shared/ChatModelPicker';
 import { createRemoteChatWithReplay, runtimeAPI } from '../../../api/runtime-api';
 import { isPrivateNativeRuntimeView, mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { typedApi } from '../../../api/desktop-api';
@@ -70,6 +71,8 @@ export const useChatInputStream = (
     showError,
     isConnectionDegraded,
     sessionApiConfig,
+    draftWorkingDirectory,
+    draftModel,
     onTurnStarted,
     clearLiveStream,
     clearStopLatch,
@@ -349,9 +352,8 @@ export const useChatInputStream = (
       const normalizedSessionProvider = normalizeProviderInput(
         currentSession?.sessionContext?.providerSettings?.chatProvider ?? undefined
       );
-      // An omitted provider lets the selected employee resolve its configured
-      // model just like a mini chat. A blank panel has no session override.
       const invocationProvider: Provider | undefined = normalizedSessionProvider ??
+        normalizeProviderInput(draftModel?.chatProvider) ??
         normalizeProviderInput(resolvedApiAgent?.providerSettings?.chatProvider) ?? undefined;
 
       sessionEndedRef.current = false;
@@ -415,6 +417,11 @@ export const useChatInputStream = (
 
       if (!resolvedSessionId) {
         try {
+          const initialModel = draftModel?.chatModel ?? effectiveModel;
+          const draftOptions = {
+            ...(draftWorkingDirectory ? { workingDirectory: draftWorkingDirectory } : {}),
+            ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
+          };
           const isRemoteChat = !!sessionApiConfig?.buildInitSessionPath;
           let init: any;
           const initStart = performance.now();
@@ -422,8 +429,8 @@ export const useChatInputStream = (
             init = await runtimeAPI.initSession({
               employeeId,
               ...(invocationProvider ? { provider: invocationProvider } : {}),
-              ...(effectiveModel ? { model: effectiveModel } : {}),
-              ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
+              ...(initialModel ? { model: initialModel } : {}),
+              ...draftOptions,
               userInitiated: true,
               focus: false,
             });
@@ -446,8 +453,8 @@ export const useChatInputStream = (
               body: {
                 employeeId,
                 ...(invocationProvider ? { provider: invocationProvider } : {}),
-                ...(effectiveModel ? { model: effectiveModel } : {}),
-                ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
+                ...(initialModel ? { model: initialModel } : {}),
+                ...draftOptions,
                 userInitiated: true,
                 remotelyInitiated: true,
                 remoteAuth: { emailNotificationsEnabled: preferences.emailNotifications },
@@ -462,9 +469,7 @@ export const useChatInputStream = (
           } else {
             init = await typedApi.post(
               '/sessions/init',
-              normalizedSessionContext
-                ? { employeeId, context: normalizedSessionContext, userInitiated: true }
-                : { employeeId, userInitiated: true }
+              { employeeId, ...draftOptions, userInitiated: true }
             );
           }
           console.log(
@@ -476,6 +481,9 @@ export const useChatInputStream = (
           }
 
           const initializedSessionId = init.sessionId.trim();
+          if (draftModel) {
+            await saveChatModelSelection(employeeId, deviceId, initializedSessionId, draftModel);
+          }
           resolvedSessionId = initializedSessionId;
           const sessionProvider =
             (init.provider ? normalizeProviderInput(init.provider) : null) ?? invocationProvider;
@@ -510,6 +518,7 @@ export const useChatInputStream = (
               providerSettings: {
                 chatProvider: sessionProvider,
                 chatModel: sessionModel,
+                ...draftModel,
               },
             },
             pausedAction: null,
@@ -1227,6 +1236,8 @@ export const useChatInputStream = (
       effectiveStreamPreferences.desktop,
       effectiveStreamPreferences.terminal,
       sessionApiConfig,
+      draftWorkingDirectory,
+      draftModel,
       onTurnStarted,
       clearLiveStream,
       clearStopLatch,

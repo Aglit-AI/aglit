@@ -2950,6 +2950,15 @@ app.use('*', async (c, next) => {
   try { c.executionCtx.waitUntil(report); } catch { await report; }
 });
 app.use('*', gatePasskeyLogin);
+// A shared store login may sign out locally but may not change the account,
+// inspect registrations, or interfere with another reviewer's session.
+const requirePersonalAccount: MiddlewareHandler<WorkerEnvironment> = async (c, next) => {
+  const auth = c.get('authContext');
+  if (isStoreReviewer(c.env, auth?.actor?.email ?? '') || isStoreReviewer(c.env, auth?.subject?.email ?? ''))
+    return c.json({ error: 'Review access is restricted' }, 403);
+  await next();
+};
+
 app.get('/auth/passkeys/page', handlePasskeyPublic);
 app.post('/auth/passkeys/options', handlePasskeyPublic);
 app.post('/auth/passkeys/verify', handlePasskeyPublic);
@@ -2961,7 +2970,7 @@ app.post('/me/session/confirm', confirmHumanSession);
 
 // A mailbox is a Google integration owned by the signed-in Aglit user.
 // Never provision the mailbox as a user or issue an Aglit session for it.
-userManagementApiOnlyApp.post('/me/oauth/google/mailbox', requireAuth, async c => {
+userManagementApiOnlyApp.post('/me/oauth/google/mailbox', requireAuth, requirePersonalAccount, async c => {
   const context = c.get('authContext');
   if (context?.source !== 'session' || context.isImpersonating) {
     return c.json({ error: 'Account session required' }, 403);
@@ -5267,7 +5276,7 @@ app.get('/me/demo-eligibility', requireAuth, async c => {
 });
 
 // PUT /me - Update current user's data
-app.put('/me', requireAuth, handleUpdateUserProfile);
+app.put('/me', requireAuth, requirePersonalAccount, handleUpdateUserProfile);
 
 const handleAccountDeletion = async (c: WorkerContext) => {
   if (!hasHumanAccountSession(c))
@@ -5362,10 +5371,10 @@ const handleAccountDeletion = async (c: WorkerContext) => {
 };
 
 // DELETE /me - Delete current user
-app.delete('/me', requireAuth, handleAccountDeletion);
+app.delete('/me', requireAuth, requirePersonalAccount, handleAccountDeletion);
 
 // POST /me/delete-account - Explicit account deletion entrypoint
-app.post('/me/delete-account', requireAuth, handleAccountDeletion);
+app.post('/me/delete-account', requireAuth, requirePersonalAccount, handleAccountDeletion);
 
 
 // Protected native-account bootstrap transport: never exposed as an agent credential tool.
@@ -5497,7 +5506,7 @@ app.get('/me/session-transfer', requireAuth, async c => {
   }
 });
 
-app.get('/me/sessions', requireAuth, async c => {
+app.get('/me/sessions', requireAuth, requirePersonalAccount, async c => {
   const context = c.get('authContext');
   const sessionToken = c.get('sessionId');
   if (context?.source !== 'session' || context.isImpersonating || !sessionToken) {
@@ -5542,7 +5551,7 @@ function revocationCaller(c: WorkerContext): string {
   return origin ? `${agent} via ${origin}` : agent;
 }
 
-app.post('/me/sessions/logout', requireAuth, async c => {
+app.post('/me/sessions/logout', requireAuth, requirePersonalAccount, async c => {
   const context = c.get('authContext');
   const sessionToken = c.get('sessionId');
   if (context?.source !== 'session' || context.principal !== 'human' || context.isImpersonating || !sessionToken) {
@@ -5685,7 +5694,7 @@ const deregisterRemoteAccess = async (c: any) => {
   });
 };
 
-app.delete('/me/remote-access', requireAuth, async c => {
+app.delete('/me/remote-access', requireAuth, requirePersonalAccount, async c => {
   if (!hasHumanAccountSession(c))
     return c.json({ error: 'Use computer-scoped deregistration at /me/devices/:deviceId.' }, 403);
   try {
@@ -5706,7 +5715,7 @@ app.delete('/me/remote-access', requireAuth, async c => {
  * GET /me/remote-access
  * Get user's tunnel registration (for debugging)
  */
-app.get('/me/remote-access', requireAuth, async c => {
+app.get('/me/remote-access', requireAuth, requirePersonalAccount, async c => {
   const authenticatedUser = c.get('authenticatedUser');
 
   if (!authenticatedUser?.id) {

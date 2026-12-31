@@ -2,6 +2,7 @@ import { deviceFetch } from './device-channel';
 import { desktopUpdateDelay, desktopUpdateError } from '../utils/desktopUpdate';
 import { browserAccountServerRequestCredentials } from '../config/browserAccountServer';
 import { getApiUrl } from '../config/api';
+import { rememberDelegatedChat } from './delegated-chat';
 import type { SessionConversation } from '@aglit-ai/types';
 import { getRemoteSessionClientId, prepareSavedBrowserSessionRotation } from '../config/api-auth-storage';
 import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
@@ -737,6 +738,10 @@ async function requestScopedRemote<T>(
     const generation = desktopAdmissions.get(pending) ?? ++nextAdmission;
     desktopAdmissions.set(pending, generation);
     desktopAdmissions.set(result, generation);
+  }
+  if (method === 'POST' && result?.success !== false &&
+      (pathname === '/chats/init' || pathname === buildRuntimeApiPath(RuntimeApiEndpoint.INIT_SESSION, {}, 'remote'))) {
+    rememberDelegatedChat(response.headers, scope.deviceId, result?.sessionId);
   }
   const chatRead = options?.protectedChatRead;
   const conversation = (result?.conversation ?? result?.chat) as SessionConversation | undefined;
