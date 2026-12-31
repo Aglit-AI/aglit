@@ -2099,6 +2099,20 @@ def _inspect_entry(name, stream, length, depth, asar_context=None):
                 NPM_PROVENANCE is not None and public_npm.package_member(name) is not None):
             return inspect_npm_entry(name, stream, length, force_public=True)
         raise
+    # wireguard-go b3bc704ef0ee, device/noise-protocol.go WGIdentifier.
+    # Go concatenates this fixed protocol string with unrelated log text.
+    # Prove its exact bytes and separate only its public @ from the scan.
+    if kind is None and (TARGET_PLATFORM, name) in {
+        ('mac', 'Aglit AI.app/Contents/Resources/wireguard/aglit-wireguard'),
+        ('win', 'resources/wireguard/aglit-wireguard.exe'),
+    } and 0 < length <= 32 * 1024**2:
+        body = stream.read(length + 1)
+        need(len(body) == length, 'entry-size')
+        start = body.find(b'WireGuard v1 zx2c4 ')
+        if start >= 0 and hashlib.sha256(body[start:start + 34]).hexdigest() == (
+                'a5cb273fc875a17a0d550b24cc3b605dbc71788b7a0fcab918a495ccb74c373f'):
+            return scan_stream(io.BytesIO(body), length, public_ranges=[(start + 24, start + 25)])
+        stream = io.BytesIO(body)
     bootstrap = 'Aglit AI.app/Contents/Resources/customer-cli-bootstrap/mini-computer-cli/'
     if TARGET_PLATFORM == 'mac' and name in (bootstrap + 'LICENSE', bootstrap + 'src/updates.cjs'):
         need(kind is None and 0 < length <= 1024**2, 'cli-bootstrap-member')
