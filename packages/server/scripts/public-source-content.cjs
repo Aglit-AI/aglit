@@ -2,6 +2,10 @@
 const disabledReviewAccounts = [
   '// Hosted store-review accounts are not part of the self-hosted distribution.',
   'export const INVITE_QA_LOGIN_EMAILS = [] as const;',
+  'export type ReviewLoginEnv = unknown;',
+  'export const isStoreReviewer = (_env: unknown, _email: string): boolean => false;',
+  'export const reviewSessionExpired = (_env: unknown, _email: string): boolean => false;',
+  'export const reviewDeviceScope = (_env: unknown, _email: string): Set<string> | undefined => undefined;',
   'export const isNoDeviceReviewLoginEmail = (_env: unknown, _email: string): boolean => false;',
   'export const isInviteQaLoginEmail = (_env: unknown, _email: string): boolean => false;',
   'export const isFixedReviewLoginEmail = (_env: unknown, _email: string): boolean => false;',
