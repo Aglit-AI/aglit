@@ -13,14 +13,42 @@ import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
+// The JNI library links the Go provider runtime. On an x86 Android native
+// bridge its ARM initializer can raise SIGILL before loadLibrary returns.
+// Decide once, before either React module can load it. Other modules, including
+// AndroidKeyStore identity and the remote WebView, remain available.
+internal object MobileNativeEngine {
+  private const val library = "aglit_mobile_codex_jni"
+  private val x86 = setOf("x86_64", "x86", "i686", "amd64")
+  private fun translated(): Boolean {
+    val preferred = android.os.Build.SUPPORTED_ABIS.firstOrNull()
+    val host = android.system.Os.uname().machine
+    if (preferred !in x86 && host !in x86) return false
+    // Both APK-contained and extracted libraries have an ABI directory.
+    // On x86, only load when the selected library is also native x86.
+    val loader = MobileNativeEngine::class.java.classLoader as? dalvik.system.BaseDexClassLoader
+    val selected = loader?.findLibrary(library)?.let { File(it).parentFile?.name }
+    return selected !in x86
+  }
+
+  val linked = try {
+    if (translated()) {
+      android.util.Log.w("MobileCodex", "On-device engine requires a native ABI build")
+      false
+    } else {
+      System.loadLibrary(library)
+      true
+    }
+  } catch (error: UnsatisfiedLinkError) {
+    android.util.Log.w("MobileCodex", "Native engine library unavailable", error)
+    false
+  }
+}
+
 /** App-private transport only. The embedded upstream engine owns OAuth, tokens and inference. */
 @Keep class MobileCodexModule(private val context: ReactApplicationContext) :
   ReactContextBaseJavaModule(context), LifecycleEventListener {
-  companion object {
-    private val linked = try { System.loadLibrary("aglit_mobile_codex_jni"); true } catch (error: UnsatisfiedLinkError) {
-      android.util.Log.w("MobileCodex", "Native engine library unavailable", error); false
-    }
-  }
+  private val linked = MobileNativeEngine.linked
   private val worker = Executors.newSingleThreadExecutor()
   private val signInBrowser = MobileSignInBrowser()
   private val generation = AtomicLong(0)
@@ -131,6 +159,7 @@ import java.util.concurrent.atomic.AtomicLong
     }
   }
   @ReactMethod fun selectAccount(namespace: String, id: String, promise: Promise) {
+    if (!linked) { promise.reject("CODEX_UNAVAILABLE", "On-device Codex is unavailable"); return }
     worker.execute {
       try {
         val home = accountHome(namespace); require(id.matches(Regex("[a-f0-9]{64}")))

@@ -9,6 +9,12 @@ function isPublicationCommand(packagePath, command) {
  return ['packages/desktop-app','packages/cli'].includes(packagePath) &&
    ['deploy:staging','deploy:staging-check','deploy:staging-verify'].includes(command);
 }
+// The local SDK publication read identifies its owner by run and commit.
+function needsNativeCliAcceptance(row) {
+ return row.kind === 'command' && (
+   (row.packagePath === 'packages/cli' && ['deploy', 'deploy:verify-production'].includes(row.command)) ||
+   isPublicationCommand(row.packagePath, row.command));
+}
 function isPairedDesktopRun(run) {
  if (run?.packagePath !== 'packages/cli') return false;
  if (Object.values(run.config?.sources || {}).includes('packages/desktop-app')) return true;
@@ -102,4 +108,4 @@ function validateFeatureCandidate(value,expected){
  require('./pipeline-agent-acceptance.cjs').validateCandidate(value.candidate);need(value.candidate.sourceCommit===expected.sourceCommit);
  return value;
 }
-module.exports={selector,project,projectRunOrigin,servesRunOrigin,validateRunOrigin,isPublicationCommand,isPairedDesktopRun,validatePublication,validateProjection,validateCandidate,validateFeatureCandidate};
+module.exports={selector,project,projectRunOrigin,servesRunOrigin,validateRunOrigin,isPublicationCommand,needsNativeCliAcceptance,isPairedDesktopRun,validatePublication,validateProjection,validateCandidate,validateFeatureCandidate};
