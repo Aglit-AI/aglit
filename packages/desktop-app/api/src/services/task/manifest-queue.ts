@@ -251,6 +251,7 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         const description='Project '+c.project+' / '+site+' / '+scope+' / '+key+'\nWrite only '+output+'.\n'+message;
         const args={action:'create',status:'active',name,description,teamConcurrencyId:c.teamGroup,
           employeeConcurrencyId:c.employeeGroup};
+        let attempted=false;
         try{
           await original(storage,ctx,id,c);
           if(!await allowed()||(await identity(storage)).scope!==id.scope||
@@ -261,17 +262,26 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
             const {TaskTool}=await import('../tool/first-party-providers/system/tools/task-tool');
             const {TaskService}=await import('./task-service');
             const {TaskWebhookService}=await import('./task-webhook-service');
-            receipt=await new TaskTool(container.resolve(TaskService),container.resolve(TaskWebhookService),
-              container.resolve(EmployeeManagementService)).execute(args,source);
+            const tool=new TaskTool(container.resolve(TaskService),container.resolve(TaskWebhookService),
+              container.resolve(EmployeeManagementService));
+            attempted=true;
+            receipt=await tool.execute(args,source);
           }else{
             const {EmployeeTool}=await import('../tool/first-party-providers/system/tools/employee-tool');
-            receipt=await new EmployeeTool().execute({...args,employee_id:owner,delegation_message:description},source);
+            const tool=new EmployeeTool();
+            attempted=true;
+            receipt=await tool.execute({...args,employee_id:owner,delegation_message:description},source);
           }
           const result:any=receipt._meta?.result;
           const task=result?.taskId||result?.task?.id;
           if(receipt.isError||!valid(task))throw Error('No confirmed receipt');
           await q('receipt',{n,task,state:'dispatched',reason:'Awaiting run status'});
         }catch{
+          // Only this dispatch can prove its create call was never entered.
+          if(!attempted){
+            await q('unsent',{n,origin:b.origin,owner});
+            return false;
+          }
           await q('receipt',{n,task:null,state:'blocked',reason:'Unconfirmed create. Check the original destination before recovery.'});
           return false;
         }

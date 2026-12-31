@@ -33,7 +33,7 @@ module.exports = db => {
         terminal=terminal+(NEW.state='terminal')-(OLD.state='terminal')
       WHERE scope=NEW.scope AND batch=NEW.batch;
     END;`);
-  return ({scope,op,batch,before,rows,config,digest,origin,cursor=0,state,reason,n,task,owners,limit,used})=>{
+  return ({scope,op,batch,before,rows,config,digest,origin,cursor=0,state,reason,n,task,owner,owners,limit,used})=>{
     const now=Date.now();
     const get=(sql,...a)=>db.prepare(sql).get(scope,...a);
     const all=(sql,...a)=>db.prepare(sql).all(scope,...a);
@@ -172,7 +172,18 @@ module.exports = db => {
         }
         return null;
       }
-      if(op==='receipt' && !task)db.prepare("UPDATE tq_batches SET mode='paused',reason=? WHERE scope=? AND batch=?").run(reason,scope,batch);
+      if(op==='unsent'){
+        // Return only the original preflight claim. Keep manual pauses and
+        // any ambiguous sibling receipt intact, including in one-shot mode.
+        if(!origin||origin!==b.origin||!owner)return summary();
+        const released=db.prepare(`UPDATE tq_items SET owner=NULL,state='queued',checked=0,reason=NULL
+          WHERE scope=? AND batch=? AND n=? AND owner=? AND task IS NULL
+          AND state='dispatched' AND reason='Awaiting task receipt'`).run(scope,batch,n,owner);
+        if(released.changes && (b.mode==='active'||b.mode==='draining'))
+          run("UPDATE tq_batches SET mode='paused',reason='No task sent. Verify source and access before resuming.' WHERE scope=? AND batch=?",batch);
+        return summary();
+      }
+      if(op==='receipt' && !task && (b.mode==='active'||b.mode==='draining'))db.prepare("UPDATE tq_batches SET mode='paused',reason=? WHERE scope=? AND batch=?").run(reason,scope,batch);
       if(op==='receipt')db.prepare("UPDATE tq_items SET task=?,state=?,reason=?,checked=0 WHERE scope=? AND batch=? AND n=? AND task IS NULL AND owner IS NOT NULL").run(task,state,reason,scope,batch,n);
       if(op==='observe')db.prepare("UPDATE tq_items SET state=?,reason=? WHERE scope=? AND batch=? AND n=? AND task=? AND state!='terminal'").run(state,reason,scope,batch,n,task);
       return summary();

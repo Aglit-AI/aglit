@@ -267,6 +267,12 @@ function openNativeMobileDesktop(stream: LiveStream | null | undefined): boolean
   return true;
 }
 
+// Native switches the remote account session inside the same WebView. Carry the
+// clicked tab across the route handoff, never into a fresh visit or another account.
+let pendingNativeTab: {
+  account: string; host: string; device?: { deviceId: string; displayName: string }; expiresAt: number;
+} | undefined;
+
 const NEW_CHAT_LIVE_STREAM_HYDRATION_TAIL = 8;
 const DESKTOP_AUTOSTART_LEASE_TTL_MS = 30_000;
 const DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000] as const;
@@ -5194,6 +5200,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       preferenceError={projectPreferenceError}
       disabled={launchingText || launchingVoice || initializingSession}
       onSelect={(path, project) => {
+        pendingNativeTab = undefined;
         setDisplay({ scope: displayScope, id: 'current' });
         selectProjectDirectory(path, project);
       }}
@@ -5204,6 +5211,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   const addHost = (host: string, name: string, open: () => void,
     attached: readonly { deviceId: string; displayName: string; platform?: string }[] = []) => {
     const select = (device?: { deviceId: string; displayName: string }) => {
+      pendingNativeTab = undefined;
       // A phone has one native session. Switch it only on an explicit tab
       // selection, never while restoring a display from a previous chat.
       if (isNativeRemoteSessionContext() && !workspace.computers.length &&
@@ -5213,8 +5221,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
           return;
         }
         const computers = getMobileComputersBridge();
+        const tab = submissionAccount ? { account: submissionAccount, host, device, expiresAt: Date.now() + 30_000 } : undefined;
+        pendingNativeTab = tab;
         if (computers?.selectRemote) {
           void computers.selectRemote({ id: host }).catch(() => {
+            if (pendingNativeTab === tab) pendingNativeTab = undefined;
             if (computers === getMobileComputersBridge()) showError('Could not switch computers. Check your connection and try again.');
           });
         } else {
@@ -5289,6 +5300,25 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
       selectEmployeeDevice(device.deviceId);
     }
   }
+  React.useLayoutEffect(() => {
+    const tab = pendingNativeTab;
+    if (!tab) return;
+    if (Date.now() > tab.expiresAt || (submissionAccount && submissionAccount !== tab.account)) {
+      pendingNativeTab = undefined;
+      return;
+    }
+    // The native bridge, route and roster settle independently. Use the same
+    // selection path as a second tap only when they all describe the new host.
+    if (submissionAccount !== tab.account || !isNativeRemoteSessionContext() || nativeAgent ||
+        runtimeDeviceId !== tab.host || taskRouteDeviceId !== tab.host || getRemoteDeviceId() !== tab.host) return;
+    const target = remoteHeaderDevices.find(item => item.deviceId === tab.host && !item.localOnly && item.enabled !== false);
+    if (!target || target.employeeTeam?.id !== selectedEmployee.teamId) return;
+    pendingNativeTab = undefined;
+    setMobileDisplay(tab.device
+      ? { host: tab.host, id: tab.device.deviceId, name: tab.device.displayName, account: tab.account }
+      : null);
+    showDesktop(target);
+  });
   // The chat route may switch its transport to another employee. Restore the
   // display from the current team roster, never from a previous session's frame.
   const lastDisplay = React.useRef({ scope: displayScope, route: headerSelectorSelectedDeviceId,
@@ -5306,6 +5336,7 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
     id: project.id, label: project.surface?.title || project.name,
     website: embeddableSurface(project.surface)?.url,
     open: () => {
+      pendingNativeTab = undefined;
       setDisplay({ scope: displayScope, id: project.id });
       if (project === matching) setStreamPaneView('project');
       if (!activeChatSessionId && project.id !== registeredProjectId) selectProjectDirectory(project.path, project);
@@ -5313,7 +5344,11 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
   }));
   if (currentSurface && !matching) projects.push({
     id: 'current', label: currentSurface.title, website: currentSurface.url,
-    open: () => { setDisplay({ scope: displayScope, id: 'current' }); setStreamPaneView('project'); },
+    open: () => {
+      pendingNativeTab = undefined;
+      setDisplay({ scope: displayScope, id: 'current' });
+      setStreamPaneView('project');
+    },
   });
 
   const displayTabs = showTabs && <WorkspaceTabs
