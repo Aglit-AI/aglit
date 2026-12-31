@@ -48,6 +48,7 @@ import {
 } from '../../services/authorization-service';
 import { infoLog, initializeInfoLogging } from '../../core/info-logging';
 import { createRequestTeamAccess } from './team-device-access';
+import { reviewDeviceScope, reviewSessionExpired } from '../review-login-accounts';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice, remoteBoundaryTiming } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
 import { REMOTE_PIPELINE_DEVICE_CATALOG_PATH, resolveRemoteRouteInputs } from './request-scope';
@@ -1246,6 +1247,11 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       return { ...empty, deviceId, workspaceId: workspaceIds[0] || null, allowedDeviceIds: [deviceId] };
     }
     const { user: viewer, sessionComputerId } = principal;
+    const viewerEmail = viewer.email ?? '';
+    if (reviewSessionExpired(env, viewerEmail)) return c.json({ error: 'review_access_ended' }, 401);
+    const reviewScope = reviewDeviceScope(env, viewerEmail);
+    if (reviewScope && (ownerOnlySsh || pipelineCatalog || /^\/remote-access\/api\/pipelines(?:\/|$)/i.test(inputs.pathname)))
+      return c.json({ error: 'review_access_restricted' }, 403);
     const userId = viewer.registeredUserId || viewer.id;
     if (!userId) return c.json({ error: 'auth_required' }, 401);
     try {
@@ -1270,6 +1276,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         !suppliedDevices.length && !workspaceIds.length && principal.mechanism === 'session' &&
         principal.transport === 'session-header';
       const authorizeDevice = async (deviceId: string): Promise<boolean> => {
+        // Apply the reviewer boundary before both owner and shared access.
+        if (reviewScope && !reviewScope.has(deviceId)) return false;
         let signedPeer = false;
         if (sessionComputerId && !ownerKeyLookup && !remoteDeviceIdsMatch(deviceId, sessionComputerId)) {
           if (principal.mechanism !== 'session' || principal.transport !== 'session-header' ||

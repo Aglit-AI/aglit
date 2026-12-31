@@ -5,7 +5,8 @@ export const INVITE_QA_LOGIN_EMAILS = [
   'invite-other@qa.aglit.invalid',
 ] as const;
 
-type ReviewLoginEnv = {
+export type ReviewLoginEnv = {
+  AGLIT_APP_REVIEW_DEVICE_IDS?: string;
   ENVIRONMENT?: string;
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
@@ -35,9 +36,9 @@ const configuredQaCode = (env: ReviewLoginEnv, email: string): string | null => 
   }
 };
 
+// Keep restrictions in force during code rotation and after expiry.
 const configuredReviewEmails = (env: ReviewLoginEnv): string[] => {
-  if (env.ENVIRONMENT?.trim().toLowerCase() !== 'production' ||
-      !/^\d{6}$/.test(env.AGLIT_APP_REVIEW_LOGIN_CODE || '')) return [];
+  if (env.ENVIRONMENT?.trim().toLowerCase() !== 'production') return [];
   return (env.AGLIT_APP_REVIEW_LOGIN_EMAILS || '').split(',')
     .map(value => value.trim().toLowerCase()).filter(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
 };
@@ -56,13 +57,28 @@ const reviewLoginActive = (env: ReviewLoginEnv): boolean => {
   return active;
 };
 const activeReviewEmail = (env: ReviewLoginEnv, email: string): boolean =>
-  configuredReviewEmails(env).includes(email) && reviewLoginActive(env);
+  configuredReviewEmails(env).includes(email) &&
+  /^\d{6}$/.test(env.AGLIT_APP_REVIEW_LOGIN_CODE || '') && reviewLoginActive(env);
+
+export const isStoreReviewer = (env: ReviewLoginEnv, email: string): boolean =>
+  configuredReviewEmails(env).includes(email.trim().toLowerCase());
+
+export const reviewSessionExpired = (env: ReviewLoginEnv, email: string): boolean =>
+  isStoreReviewer(env, email) && !activeReviewEmail(env, email.trim().toLowerCase());
 
 // Not tied to the expiry: a session opened earlier must not gain device access when the code expires.
 export const isNoDeviceReviewLoginEmail = (env: ReviewLoginEnv, email: string): boolean => {
   const configured = env.AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL?.trim().toLowerCase();
   return Boolean(configured && email === configured && configuredReviewEmails(env).includes(email));
 };
+
+// An allowlist narrows the existing team grant. It never grants membership.
+export function reviewDeviceScope(env: ReviewLoginEnv, email: string): Set<string> | undefined {
+  const account = email.trim().toLowerCase();
+  if (!isStoreReviewer(env, account)) return undefined;
+  if (!activeReviewEmail(env, account) || isNoDeviceReviewLoginEmail(env, account)) return new Set();
+  return new Set((env.AGLIT_APP_REVIEW_DEVICE_IDS ?? '').split(',').map(id => id.trim()).filter(Boolean));
+}
 
 export const isInviteQaLoginEmail = (env: ReviewLoginEnv, email: string): boolean =>
   env.ENVIRONMENT?.trim().toLowerCase() === 'production' && configuredQaCode(env, email) !== null;

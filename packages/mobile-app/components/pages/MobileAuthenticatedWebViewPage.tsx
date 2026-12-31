@@ -662,7 +662,7 @@ export function MobileAuthenticatedWebViewPage({
         sharedCookiesEnabled
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
-        mediaCapturePermissionGrantType="grant"
+        mediaCapturePermissionGrantType="prompt"
         // Keep cookies and hashed assets across launches. The shell URL has a
         // launch nonce so its HTML is refreshed while static assets remain cached.
         cacheEnabled

@@ -59,8 +59,6 @@
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<false/>
-		<key>NSAllowsArbitraryLoadsInWebContent</key>
-		<true/>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 		<key>NSExceptionDomains</key>
@@ -86,7 +84,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Aglit AI uses Face ID to secure access to the mobile app.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Aglit AI connects to the local development server on your network for physical-device testing and Fast Refresh.</string>
+	<string>Aglit uses your local network to connect directly to your paired computers for desktop streaming and file access.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Aglit AI needs microphone access for voice input and recording features in your agents.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
