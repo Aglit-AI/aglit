@@ -2,6 +2,29 @@
 
 See the [quick start and feature guide](../packages/cli/README.md).
 
+## Reserve Codex usage for individual work
+
+Run these commands on each computer hosting Codex accounts in the team pool.
+Use `aglit-staging` for Staging. The reserve defaults to **off** per Desktop profile.
+
+```sh
+aglit models pool-reserve 10
+aglit models pool-reserve status --json
+aglit models pool-reserve off
+```
+
+Set a whole percentage from 1 through 99. At 10, new pooled requests skip a
+login once any usage window has 10% or less remaining. A login with missing
+or stale readings waits for fresh data. It returns when every reported window
+is above the reserve and the provider permits use. No saved membership changes.
+
+Desktop checks when selecting accounts and when refreshing team catalogs
+(about every five minutes during sync). Allow up to ten minutes for previously
+issued offline grants to expire. Individual chats pinned to an account, work
+already running and other clients can still spend usage. Choose a reserve
+larger than the amount you expect to use during that delay. The status command
+shows the configured threshold, not a guarantee of available quota.
+
 ## Setup options
 
 Choosing Aglit sign-in opens its login in the browser. Provider setup

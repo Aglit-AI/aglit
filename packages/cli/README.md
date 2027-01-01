@@ -1238,6 +1238,26 @@ Aglit discovers a signed-in Codex account from the usual local Codex home.
 
 **Account pools**
 
+To reserve some Codex usage for individual chats, run this on each computer
+hosting pooled Codex logins. The setting applies to that Desktop profile.
+It defaults to off. Use the matching Desktop and CLI versions.
+
+```sh
+aglit models pool-reserve 10
+aglit models pool-reserve status --json
+aglit models pool-reserve off
+```
+
+Choose a whole percentage from 1 to 99. With 10, a login becomes ineligible
+for new team pool work when **any** reported usage window has 10% or less
+left. It can return when all reported windows are above 10% and the provider
+allows it. While enabled, a Codex login without valid usage data waits for a
+fresh reading. Desktop checks on pool lookups and periodic catalog renewals
+(about every five minutes while syncing). Existing streams can finish and
+previously issued offline grants can last up to ten minutes, so actual usage
+may cross the threshold. This leaves saved membership, individual account
+selection and other providers unchanged.
+
 Choose **Model Account Pool** in the employee’s AI Model settings and select a
 model that at least two authorized accounts can serve. A chat pinned to an
 individual account keeps that choice. To check which models your computer can
