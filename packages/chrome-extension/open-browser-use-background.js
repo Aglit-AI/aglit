@@ -435,12 +435,64 @@ class BrowserBackend {
       const current = await chrome.tabs.get(guest.id);
       if (current.windowId !== win.id || !current.active || (await chrome.windows.get(win.id)).focused)
         throw new Error("QA window isolation changed");
+      // Only this new window is eligible, and only during initial setup.
+      this.pendingQAPlacement = {
+        sessionId, tabId: guest.id, windowId: win.id, until: Date.now() + 15000,
+        left: win.left, top: win.top, width: win.width, height: win.height
+      };
       return { ...toBrowserTab(current), isolatedQAWindow: true };
     } catch (error) {
       // Never close the window itself. Other tabs may have arrived since creation.
       await chrome.tabs.remove(guest.id).catch(() => { throw new Error("QA setup failed and tab closure is unconfirmed. Do not retry."); });
       throw error;
     }
+  }
+
+  // An unfocused normal window can open entirely behind another window.
+  // Make one best-effort placement on its own display. Never raise a window
+  // or emulate visibility. The caller still verifies actual guest frames.
+  async #placeHiddenQA(placement) {
+    const { tabId, windowId, sessionId, until } = placement;
+    const dedicated = win => win.focused === false && win.state === "normal" &&
+      win.tabs?.length === 1 && win.tabs[0].id === tabId && win.tabs[0].active &&
+      ["left", "top", "width", "height"].every(k => Number.isInteger(win[k]) && win[k] === placement[k]);
+    const win = await chrome.windows.get(windowId, { populate: true });
+    if (!dedicated(win)) return;
+    if (win.tabs[0].url === "about:blank" && /^https?:/.test(win.tabs[0].pendingUrl || "")) {
+      // The initial check can run before the first real document exists.
+      if (!this.pendingQAPlacement) this.pendingQAPlacement = placement;
+      return;
+    }
+    if (!/^https?:/.test(win.tabs[0].url || "")) return;
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId }, world: "ISOLATED", injectImmediately: true,
+      func: () => document.hidden
+        ? [screen.availLeft, screen.availTop, screen.availWidth, screen.availHeight]
+        : null
+    });
+    if (!Array.isArray(result) || result.length !== 4 || !result.every(Number.isInteger)) return;
+    const [x, y, width, height] = result;
+    if (width < win.width || height < win.height) return;
+    const others = (await chrome.windows.getAll()).filter(w => w.id !== windowId && w.state !== "minimized");
+    // Sample the content area at nine points. Overlapping Chrome windows
+    // count only once. Other apps may still cover the chosen position.
+    let best = 0, position;
+    for (const left of [x, x + width - win.width]) {
+      for (const top of [y, y + height - win.height]) {
+        if (left === win.left && top === win.top) continue;
+        let score = 0;
+        for (const dx of [0.1, 0.5, 0.9]) for (const dy of [0.25, 0.55, 0.9]) {
+          const px = left + win.width * dx, py = top + win.height * dy;
+          if (!others.some(w => w.left <= px && px < w.left + w.width &&
+              w.top <= py && py < w.top + w.height)) score++;
+        }
+        if (score > best) { best = score; position = { left, top }; }
+      }
+    }
+    if (!position || (await this.store.getSession(sessionId)).aglitHandoffTabs?.includes(tabId)) return;
+    const current = await chrome.windows.get(windowId, { populate: true });
+    if (Date.now() > until || !dedicated(current) || current.tabs[0].url !== win.tabs[0].url) return;
+    await chrome.windows.update(windowId, position);
   }
 
   async getTabs(params) {
@@ -865,6 +917,14 @@ class BrowserBackend {
   async attach(params) {
     await this.requireSessionTab(params, "attach");
     const tabId = requireTabId(params, "attach");
+    const pending = this.pendingQAPlacement;
+    if (pending?.tabId === tabId && pending.sessionId === params.session_id) {
+      this.pendingQAPlacement = undefined;
+      if (Date.now() <= pending.until) {
+        // If screen geometry is unavailable, leave the original window alone.
+        await this.#placeHiddenQA(pending).catch(() => {});
+      }
+    }
     if (!this.attachedTabs.has(tabId)) {
       try {
         await chrome.debugger.attach({ tabId }, "1.3");
