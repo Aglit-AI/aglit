@@ -106,8 +106,13 @@ function ProjectSurfaceContent({ surface, controlSession, view, onViewChange, on
   }, [isExpanded, onExpandedChange]);
 
   return <>
-    <div ref={bar} className={`relative z-40 flex min-h-12 shrink-0 flex-wrap items-center gap-1.5 border-b border-[#ffffff]/10 bg-[#171717] px-2 ${floating ? 'justify-end' : ''}`}
-      style={{ paddingTop: 'max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px))' }}>
+    <div ref={bar}
+      className={floating
+        ? 'absolute right-2 z-30 flex max-w-[calc(100%-1rem)] flex-wrap items-center justify-end gap-1 rounded-2xl border border-white/25 bg-neutral-950/65 p-1 shadow-lg ring-1 ring-inset ring-white/10 backdrop-blur-xl backdrop-saturate-150 [&_button:not([aria-pressed])]:text-white [&_a]:text-white'
+        : 'relative z-40 flex min-h-12 shrink-0 flex-wrap items-center gap-1.5 border-b border-[#ffffff]/10 bg-[#171717] px-2'}
+      style={floating
+        ? { top: isExpanded ? 'calc(0.5rem + max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px)))' : '0.5rem' }
+        : { paddingTop: 'max(var(--aglit-native-safe-area-top, 0px), env(safe-area-inset-top, 0px))' }}>
       {onBack && <button type="button" className={barButton} onClick={onBack} aria-label="Back" title="Back">
         <ChevronLeft size={20} aria-hidden="true" />
       </button>}
