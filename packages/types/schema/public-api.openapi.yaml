@@ -7988,26 +7988,26 @@ components:
         crossAgentCommunication:
           {
             type: boolean,
-            default: true,
+            default: false,
             description: Enable notifications about communication between agents.,
           }
-        taskCreated: { type: boolean, default: true }
+        taskCreated: { type: boolean, default: false }
         taskCompleted: { type: boolean, default: true }
-        taskUpdates: { type: boolean, default: true }
+        taskUpdates: { type: boolean, default: false }
         todoCompleted: { type: boolean, default: true }
-        todoCancelled: { type: boolean, default: true }
+        todoCancelled: { type: boolean, default: false }
         approvals: { type: boolean, default: true }
         clarifications: { type: boolean, default: true }
-        chatReplies: { type: boolean, default: true }
+        chatReplies: { type: boolean, default: false }
         taskReassigned: { type: boolean, default: false }
-        handoffFailures: { type: boolean, default: true }
+        handoffFailures: { type: boolean, default: false }
         handoffSettled: { type: boolean, default: false }
-        stalledChats: { type: boolean, default: true }
+        stalledChats: { type: boolean, default: false }
         reviews: { type: boolean, default: true }
-        teamInvitations: { type: boolean, default: true }
-        employeeHealth: { type: boolean, default: true }
+        teamInvitations: { type: boolean, default: false }
+        employeeHealth: { type: boolean, default: false }
         pipelineHealth: { type: boolean, default: false }
-        hostHealth: { type: boolean, default: true }
+        hostHealth: { type: boolean, default: false }
         emailNotifications:
           type: boolean
           default: false
