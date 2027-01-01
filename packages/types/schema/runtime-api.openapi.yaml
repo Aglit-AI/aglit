@@ -3251,6 +3251,7 @@ paths:
                   title: { type: string }
                   body: { type: string }
                   imageAssetUri: { type: string }
+                  thumbnailJpeg: { type: string, format: byte, maxLength: 98304 }
         '400':
           description: Invalid scope or event selector
         '403':

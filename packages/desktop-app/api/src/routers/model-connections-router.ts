@@ -1,3 +1,4 @@
+import { poolEligibleAccounts } from '../services/provider/team-pool-reserve';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { container } from 'tsyringe';
 import Ajv from 'ajv';
@@ -60,7 +61,7 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
       await service.assertCurrentOwner();
       return host.pool.accounts.filter(ref => ref.deviceId === host.deviceId).map(ref => ref.connectionId);
     };
-    return { service, read, personal: owner.email === email.trim().toLowerCase() };
+    return { service, read, root: storage.userDataPath, personal: owner.email === email.trim().toLowerCase() };
   };
   const action = (operation: keyof typeof RUNTIME_API_ROUTE_DEFS | null, handle: (service: ModelConnectionService,req: any,res: Response) => Promise<unknown>) =>
     (req: Request,res: Response) => { void (async () => {
@@ -100,7 +101,8 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
       const ids: string[] = await req.team.read();
       const accounts = ids.length ? await service.detectedAccounts(ids) : [];
       const current: string[] = await req.team.read();
-      return res.json(teamPoolCatalog(accounts.filter(account => ids.includes(account.id) && current.includes(account.id))));
+      const eligible = await poolEligibleAccounts(req.team.root, accounts);
+      return res.json(teamPoolCatalog(eligible.filter(account => ids.includes(account.id) && current.includes(account.id))));
     }
     const { issueProviderAccounts } = await import('../services/provider/provider-account-grants');
     return res.json(await issueProviderAccounts(container.resolve(FileStorageManager),service,req.body,
@@ -126,7 +128,8 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
     try {
       if (req.team) {
         await assertCurrent();
-        const account = (await service.detectedAccounts([accountId])).find(value => value.id === accountId && value.available && value.shareable !== false &&
+        const eligible = await poolEligibleAccounts(req.team.root, await service.detectedAccounts([accountId]));
+        const account = eligible.find(value => value.id === accountId && value.available && value.shareable !== false &&
           (value.expiresAt ?? Infinity) > Date.now() && value.models.some(model => model.id === responseRequest.model));
         if (!account) throw Error('Team model account unavailable');
         await assertCurrent();

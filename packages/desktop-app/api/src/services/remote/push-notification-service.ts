@@ -342,6 +342,18 @@ function inlineNotificationImage(message: string | undefined, employeeId: string
   }
 }
 
+function presentationImage(payload: PushNotificationPayload, sensitive: Record<string, unknown>,
+  target: { employeeId: string; sessionId: string }) {
+  const data = payload.data as Record<string, unknown> | undefined;
+  for (const value of [sensitive.proofImageUrl, sensitive.imageUrl, sensitive.approvalImage,
+    payload.imageUrl, data?.proofImageUrl, data?.approvalImage, data?.imageUrl]) {
+    const uri = notificationProofAssetUri(value, target);
+    if (uri) return uri;
+  }
+  return inlineNotificationImage(readNotificationString(sensitive.body) || payload.body,
+    target.employeeId, target.sessionId);
+}
+
 function notificationProofImagePayload(imageUrl: string | undefined): Record<string, string> {
   const trimmed = typeof imageUrl === 'string' ? imageUrl.trim() : '';
   return trimmed ? { imageUrl: trimmed, proofImageUrl: trimmed } : {};
@@ -727,7 +739,7 @@ export class PushNotificationService {
           eventId,
           title,
           body,
-          imageAssetUri: notificationProofAssetUri(image, target),
+          imageAssetUri: presentationImage(params.payload, sensitive, target),
         }
       : undefined;
     const record = {
@@ -1352,10 +1364,11 @@ export class PushNotificationService {
       await persistNotificationPresentation(this.storageManager, {
         mode: 'relay', timestamp: route.createdAt,
         recipients: [...recipientEmails],
-        presentation: attention ?? {
+        presentation: {
           ...route,
-          title: (typeof sensitivePayload?.title === 'string' && sensitivePayload.title.trim()) || payload.title,
-          body: (typeof sensitivePayload?.body === 'string' && sensitivePayload.body.trim()) || payload.body,
+          imageAssetUri: attention?.imageAssetUri ?? presentationImage(payload, sensitivePayload ?? {}, route),
+          title: attention?.title || (typeof sensitivePayload?.title === 'string' && sensitivePayload.title.trim()) || payload.title,
+          body: attention?.body || (typeof sensitivePayload?.body === 'string' && sensitivePayload.body.trim()) || payload.body,
         },
       });
       try {

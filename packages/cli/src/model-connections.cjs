@@ -116,6 +116,12 @@ async function chooseModelConnection(control, { provider, question, selectChoice
   return { view, connectionId: selection.connection_id };
 }
 function validateModelCommand(command, id, values) {
+  if (command === 'pool-reserve') {
+    if (Object.keys(values).some(key => key !== 'json') ||
+        (id !== undefined && !/^(?:off|status|[1-9][0-9]?)$/.test(id)))
+      throw Error('Use aglit models pool-reserve [status|off|1-99]');
+    return;
+  }
   const allowed = {grant:['device','fingerprint','json'],revoke:['device','fingerprint','json'],list:['json'],import:['home','name','json'],login:['json','reauth'],'login-status':['attempt','json'],test:['connection','model','harness'],setup:[],choose:[],register:['device','fingerprint','name','challenge','code'],prefer:[],remove:[]};
   if (!Object.hasOwn(allowed,command) || Object.keys(values).some(key=>!allowed[command].includes(key)) ||
       (!['prefer','remove','login','login-status','import','grant','revoke'].includes(command) && id) || (['prefer','remove','login','login-status','import','grant','revoke'].includes(command) && !id)) throw Error('Invalid model command or options');
@@ -131,6 +137,25 @@ function validateModelCommand(command, id, values) {
 }
 async function modelCommand(control, command, id, values, question, selectChoice, setupRepair) {
   validateModelCommand(command,id,values);
+  if (command === 'pool-reserve') {
+    const fs = require('node:fs/promises');
+    const { profile } = require('./installation.cjs');
+    const file = require('node:path').join(profile, 'team-pool-reserve.json');
+    if (id === 'off') await fs.rm(file, { force: true });
+    else if (id && id !== 'status') {
+      await fs.mkdir(profile, { recursive: true });
+      const tmp = file + '.' + require('node:crypto').randomUUID();
+      try {
+        await fs.writeFile(tmp, JSON.stringify({ remainingPercent: Number(id) }), { flag: 'wx', mode: 0o600 });
+        await fs.rename(tmp, file);
+      } finally { await fs.rm(tmp, { force: true }); }
+    }
+    let percent;
+    try { percent = JSON.parse(await fs.readFile(file, 'utf8')).remainingPercent; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; else return { pool_reserve: 'off' }; }
+    if (!Number.isInteger(percent) || percent < 1 || percent > 99) throw Error('Invalid team pool reserve');
+    return { pool_reserve: 'on', remaining_percent: percent };
+  }
   if(command==='grant'||command==='revoke') {
     if(!/^local:[A-Za-z0-9._:-]{1,180}$/.test(id)||!/^[A-Za-z0-9._:-]{1,180}$/.test(values.device||'')||!/^[a-f0-9]{64}$/.test(values.fingerprint||''))
       throw Error('Use aglit models '+command+' LOCAL_CONNECTION_ID --device DEVICE_ID --fingerprint SHA256. LOCAL_CONNECTION_ID starts with "local:". For an "account:" row in aglit models accounts --json, use its routing_connection_id.');

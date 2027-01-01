@@ -184,7 +184,7 @@ export const createAuthorizedRemoteMiddleware =
         (inputs.target.deviceSource === "cookie" || inputs.credentials.remoteSessionToken);
       if (authorized.status === 403 && recoverableRoot) {
         const body: unknown = await authorized.clone().json().catch(() => null);
-        if (body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === 1 &&
+        if (body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).every(key => key === "error" || key === "reason") &&
             (body as Record<string, unknown>).error === "device_forbidden") {
           const headers = new Headers({ location: inputs.rawPathname + url.search, "cache-control": "no-store" });
           const secure = url.protocol === "https:" ? " Secure;" : "";

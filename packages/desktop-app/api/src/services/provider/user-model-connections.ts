@@ -1,3 +1,4 @@
+import { poolEligibleAccounts } from './team-pool-reserve';
 import { readRemoteDeviceIdentity } from '../remote/remote-device-identity';
 import { demandProviderSync } from './provider-sync-demand';
 import { localGrantModels, localGrantedCredential, publishProviderAccountsChanged, syncProviderGrants } from './provider-account-grants';
@@ -76,7 +77,8 @@ export async function userModelConnections(storage: FileStorageManager, expected
     return [...accounts, ...endpoints, ...aglitPool];
   };
   // Pool membership follows the declared provider row: a Claude Code login never joins a pool.
-  const poolLocal: typeof local = async (...args) => (await local(...args)).filter(connection => localAccountHandling(connection).pool);
+  const poolLocal: typeof local = async (...args) => poolEligibleAccounts(
+    storage.userDataPath, (await local(...args)).filter(connection => localAccountHandling(connection).pool));
   const catalogFolder = providerCatalogFolder(storage, owner.ownerId, owner.sessionId, undefined, {
     deviceId: getLocalSessionDeviceId(),
     changed: async () => publishProviderAccountsChanged((await identity()).token),

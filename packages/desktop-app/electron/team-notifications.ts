@@ -1,4 +1,4 @@
-import { Notification, shell } from 'electron';
+import { nativeImage, Notification, shell } from 'electron';
 import { buildChatSessionPath, isDesktopChatCategory, readChatSessionTarget, type DesktopChatCategory } from '@aglit-ai/types';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { getAppBaseUrl } from '../api/src/config/remote-config';
@@ -46,9 +46,30 @@ async function preview(storage: FileStorageManager,
     },
   }, async () => { throw Error('Remote notification required'); }, signal);
   if (!response.ok || signal.aborted) return;
-  const content = await response.json() as { title?: unknown; body?: unknown };
+  const content = await response.json() as { title?: unknown; body?: unknown; thumbnailJpeg?: unknown };
   const body = previewText(content.body, 300);
-  if (body && !signal.aborted) return { title: previewText(content.title, 90), body };
+  if (!body || signal.aborted) return;
+  const icon = await notificationIcon(content.thumbnailJpeg).catch(() => undefined);
+  return { title: previewText(content.title, 90), body, icon };
+}
+
+async function notificationIcon(value: unknown) {
+  if (typeof value !== 'string' || !value.startsWith('/9j/') || value.length > 98304) return;
+  const { default: sharp } = await import('sharp');
+  const input = sharp(Buffer.from(value, 'base64'), { limitInputPixels: 480 * 320 });
+  if ((await input.metadata()).format !== 'jpeg') return;
+  const icon = nativeImage.createFromBuffer(await input.png().toBuffer());
+  return icon.isEmpty() ? undefined : icon;
+}
+
+function bannerTitle(label: string, title: string | undefined) {
+  if (!title) return label || 'Aglit';
+  if (!label) return title;
+  const name = label.normalize('NFKC').toLowerCase();
+  const text = title.normalize('NFKC').toLowerCase();
+  const escaped = name.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+  const named = new RegExp('(?:^|[^\\p{L}\\p{N}_])' + escaped + '(?:$|[^\\p{L}\\p{N}_])', 'u');
+  return named.test(text) ? title : label + ' · ' + title;
 }
 
 function xmlText(text: string) {
@@ -60,6 +81,9 @@ export function startTeamNotifications(storage: FileStorageManager): () => void 
   const seen = new Set<string>();
   const active = new Set<Notification>();
   let disposed = false;
+  const pending = new Map<string, {
+    timer: ReturnType<typeof setTimeout>; count: number; time: number; show: (count: number) => void;
+  }>();
 
   async function receive(input: unknown, scope: string) {
     if (!input || typeof input !== 'object') return;
@@ -78,12 +102,39 @@ export function startTeamNotifications(storage: FileStorageManager): () => void 
     seen.add(key);
     if (seen.size > 512) seen.delete(seen.values().next().value!);
 
+    const show = (count: number) => {
+      void present(target, scope, local, time, eventId, category, count)
+        .catch(() => console.warn('[DesktopNotifications] Could not display banner'));
+    };
+    if (category === 'approvals') return show(1);
+    const group = JSON.stringify([scope, local, target.deviceId, target.employeeId, target.sessionId]);
+    const batch = pending.get(group);
+    if (batch) {
+      batch.count++;
+      if (time >= batch.time) Object.assign(batch, { time, show });
+      return;
+    }
+    // Fixed window so a chat that keeps updating cannot postpone a banner forever.
+    if (pending.size >= 128) flush(pending.keys().next().value!);
+    pending.set(group, { timer: setTimeout(() => flush(group), 30_000), count: 1, time, show });
+  }
+
+  function flush(group: string) {
+    const batch = pending.get(group);
+    if (!batch) return;
+    clearTimeout(batch.timer);
+    pending.delete(group);
+    if (!disposed) batch.show(batch.count);
+  }
+
+  async function present(target: NonNullable<ReturnType<typeof readChatSessionTarget>>, scope: string,
+    local: string, time: number, eventId: string, category: DesktopChatCategory, count: number) {
     const current = async () => await isCurrentNotificationScope(storage, scope) &&
       !disposed && local === getLocalSessionDeviceId();
     if (!await current()) return;
-    const deadline = AbortSignal.timeout(previewTimeoutMs + 500);
+    const deadline = AbortSignal.timeout(category === 'approvals' ? 3000 : previewTimeoutMs + 500);
     const [devices, details] = await Promise.all([
-      readEnrolledAccountDevices(storage, AbortSignal.timeout(5000)).catch(() => []),
+      readEnrolledAccountDevices(storage, AbortSignal.timeout(category === 'approvals' ? 2500 : 5000)).catch(() => []),
       Promise.race([
         preview(storage, target, eventId).catch(() => undefined),
         new Promise<undefined>(resolve => deadline.addEventListener('abort', () => resolve(undefined), { once: true })),
@@ -91,13 +142,17 @@ export function startTeamNotifications(storage: FileStorageManager): () => void 
     ]);
     const label = previewText(devices.find(device => device.deviceId === target.deviceId)?.deviceName, 70);
     if (!await current() || time < Date.now() - maxAge) return;
-    const title = [label || 'Aglit', details?.title].filter(Boolean).join(' · ');
+    const title = bannerTitle(label, details?.title) + (count > 1 ? ' · ' + count + ' updates' : '');
     const body = details?.body || messages[category];
     const banner = new Notification({
-      title, body, silent: false,
-      ...(process.platform === 'win32' ? {
+      title, body, silent: category !== 'approvals',
+      // Custom toast XML replaces Electron's icon binding. Use its native
+      // image template on both platforms whenever there is a thumbnail.
+      ...(details?.icon ? { icon: details.icon } : {}),
+      ...(process.platform === 'win32' && !details?.icon ? {
         toastXml: '<toast duration="long"><visual><binding template="ToastGeneric"><text>' +
-          xmlText(title) + '</text><text>' + xmlText(body) + '</text></binding></visual></toast>',
+          xmlText(title) + '</text><text>' + xmlText(body) + '</text></binding></visual>' +
+          (category === 'approvals' ? '' : '<audio silent="true"/>') + '</toast>',
       } : {}),
     });
     active.add(banner);
@@ -129,6 +184,8 @@ export function startTeamNotifications(storage: FileStorageManager): () => void 
   return () => {
     disposed = true;
     stop();
+    for (const batch of pending.values()) clearTimeout(batch.timer);
+    pending.clear();
     for (const banner of active) banner.close();
     active.clear();
   };

@@ -1,3 +1,4 @@
+import { poolEligibleAccounts } from './team-pool-reserve';
 import type { RuntimeApi } from '@aglit-ai/types';
 import { createHash, createPublicKey, randomUUID, sign, verify } from 'node:crypto';
 import path from 'node:path';
@@ -107,7 +108,7 @@ export async function issueProviderAccounts(storage: FileStorageManager, service
   const before = team ? [] : await grants();
   const pooled = team ? await team.readPoolAccounts() : [];
   const accounts: Granted[] = [];
-  const sources = team ? (pooled.length ? await service.detectedAccounts(pooled) : []) : await service.detectedAccounts();
+  const sources = team ? (pooled.length ? await poolEligibleAccounts(storage.userDataPath, await service.detectedAccounts(pooled)) : []) : await service.detectedAccounts();
   for (const account of sources.filter(source => team ? pooled.includes(source.id) : before.some(grant => grant.account === source.id))) {
     try {
       const {identity,binding} = await accountAccess(account);

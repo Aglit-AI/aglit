@@ -2664,6 +2664,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
 
+      // A disconnected or revoked computer can remain in a saved employee route.
+      // Recheck the public account before showing its selector. Never reuse the denied session.
+      if (isHostedConsole && effectiveDeviceId && status === 403 &&
+          payload?.error === 'device_forbidden') {
+        if (recheckIfBindingWasReplaced()) return;
+        clearStaleRemoteSessionState();
+        await renderShellForUnavailableSelectedDevice(
+          payload,
+          effectiveDeviceId,
+          'You can’t access this computer. Choose another employee or ask the owner to check remote access.'
+        );
+        return;
+      }
+
       // A missing device pairing is scoped to this computer, not the public
       // account. Keep the selector available without granting runtime readiness.
       if (effectiveDeviceId && isRemoteDeviceEnrollmentRequired(payload) &&
