@@ -334,12 +334,18 @@ function isVagueNotificationReason(message: string | undefined): boolean {
 function inlineNotificationImage(message: string | undefined, employeeId: string, sessionId?: string) {
   if (!sessionId || !message) return;
   const text = stripInternalTaskInstructions(message).replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, '');
-  const images = /!\[[^\]\n]*\]\((\/session-assets\/[\w./-]+\.(?:png|jpe?g|webp|avif|gif))\)/gi;
-  for (const match of text.matchAll(images)) {
-    const path = match[1];
-    if (path && !path.includes('/../') && !path.includes('/./') &&
-        notificationProofAssetUri(path, { employeeId, sessionId }) === path) return path;
+  // Prefer embeds. A plain link is eligible only inside this chat's proof folder.
+  const links = /(!?)\[[^\]\n]*\]\((\/session-assets\/[\w./-]+\.(?:png|jpe?g|webp|avif|gif))\)/gi;
+  const proofRoot = '/session-assets/' + encodeURIComponent(employeeId) + '/' + encodeURIComponent(sessionId) + '/proofs/';
+  let linkedProof: string | undefined;
+  for (const match of text.matchAll(links)) {
+    const path = match[2];
+    if (!path || path.includes('/../') || path.includes('/./') ||
+        notificationProofAssetUri(path, { employeeId, sessionId }) !== path) continue;
+    if (match[1]) return path;
+    if (path.startsWith(proofRoot)) linkedProof ??= path;
   }
+  return linkedProof;
 }
 
 function presentationImage(payload: PushNotificationPayload, sensitive: Record<string, unknown>,
