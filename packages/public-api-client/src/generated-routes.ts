@@ -838,6 +838,8 @@ export interface GeneratedPublicApiRoutes {
   };
   '/users/me/push/attention': {
     input: {
+  "desktopCategory"?: "taskCreated" | "taskCompleted" | "taskUpdates" | "todoCompleted" | "todoCancelled" | "approvals" | "clarifications" | "chatReplies" | "stalledChats" | "reviews";
+  "desktopOnly"?: boolean;
   "recipientEmails": string[];
   "attention": {
   "employeeId": string;
@@ -2268,7 +2270,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["recipientEmails","attention"],
+    requestBodyKeys: ["desktopCategory","desktopOnly","recipientEmails","attention"],
   },
   '/users/me/push/devices': {
     pathTemplate: '/users/me/push/devices',
