@@ -1349,9 +1349,14 @@ export class PushNotificationService {
     } : null);
     if (route && recipientEmails.length) {
       // Commit private contents before account history can make this event visible.
-      if (attention) await persistNotificationPresentation(this.storageManager, {
-        mode: 'relay', timestamp: attention.createdAt,
-        recipients: [...recipientEmails], presentation: attention,
+      await persistNotificationPresentation(this.storageManager, {
+        mode: 'relay', timestamp: route.createdAt,
+        recipients: [...recipientEmails],
+        presentation: attention ?? {
+          ...route,
+          title: (typeof sensitivePayload?.title === 'string' && sensitivePayload.title.trim()) || payload.title,
+          body: (typeof sensitivePayload?.body === 'string' && sensitivePayload.body.trim()) || payload.body,
+        },
       });
       try {
         const { RemoteAccessService } = await import('./remote-access-service');
