@@ -21,7 +21,7 @@ export type EnrolledAccountDevice = {
 type RosterOwner = Awaited<ReturnType<typeof currentModelOwner>>;
 type PendingRoster = { scope: string; devices: Promise<EnrolledAccountDevice[]>; expiresAt: number; completedAt?: number;
   /** The account stream was connected at this devices epoch when the read started. */
-  epoch?: number };
+  epoch?: number; refreshing?: PendingRoster; retryAfter?: number; superseded?: boolean };
 // Model sync, employee tools and folder transfers read this roster for every
 // private-device channel step. It is read once and kept until it changes: the
 // account notice stream (devices_changed, a reconnect's devices_ready, a new
@@ -119,6 +119,43 @@ export async function readEnrolledAccountDevices(storage: FileStorageManager, si
       Date.now() - pendingRoster.completedAt >= options.maxAgeMs) &&
     !(options.refreshOnce && pendingRoster.expiresAt !== Number.POSITIVE_INFINITY &&
       Date.now() - (pendingRoster.completedAt ?? 0) >= FORCED_REFRESH_REUSE_MS) ? pendingRoster : undefined;
+  // Refresh one shared enrollment snapshot before live project checks
+  // reach their 30s limit. A healthy stream never waits for this prefetch.
+  // Replacing or invalidating the roster also discards any late result.
+  if (entry && view === 'enrollment' && options.maxAgeMs === 30_000 &&
+      entry.completedAt !== undefined && Date.now() - entry.completedAt >= 12_000 &&
+      !entry.refreshing && Date.now() >= (entry.retryAfter ?? 0)) {
+    const previous = entry;
+    const devices = fetchEnrolledAccountDevices(storage, owner, url, scope, view);
+    const next: PendingRoster = { scope, devices, expiresAt: Infinity,
+      ...(watch.live ? { epoch: watch.epoch } : {}) };
+    previous.refreshing = next;
+    void devices.then(() => {
+      next.completedAt = Date.now();
+      next.expiresAt = next.completedAt + ROSTER_REUSE_MS;
+      if (pendingRosters.get(view) === previous) {
+        previous.superseded = true;
+        pendingRosters.set(view, next);
+      }
+    }, error => {
+      const current = pendingRosters.get(view);
+      if (current === next) pendingRosters.delete(view);
+      if (current !== previous) return;
+      previous.refreshing = undefined;
+      const temporary = error?.status !== undefined ? [408, 429, 500, 502, 503, 504].includes(error.status)
+        : error?.name === 'TimeoutError' || (error instanceof TypeError && error.message === 'fetch failed');
+      if (temporary) previous.retryAfter = Date.now() + 3000;
+      else {
+        previous.superseded = true;
+        pendingRosters.delete(view);
+      }
+    });
+  }
+  // At expiry join the outstanding request. Never extend the previous grant.
+  if (!entry && pendingRoster?.scope === scope && pendingRoster.refreshing && !options.refreshOnce) {
+    entry = pendingRoster.refreshing;
+    pendingRosters.set(view, entry);
+  }
   if (!entry) {
     const devices = fetchEnrolledAccountDevices(storage, owner, url, scope, view);
     entry = { scope, devices, expiresAt: Number.POSITIVE_INFINITY, ...(watch.live ? { epoch: watch.epoch } : {}) };
@@ -132,6 +169,12 @@ export async function readEnrolledAccountDevices(storage: FileStorageManager, si
   signal?.throwIfAborted();
   await assertRosterScope(storage, scope, view);
   signal?.throwIfAborted();
+  // A response or refusal may have landed during the local scope check.
+  if (entry.superseded) {
+    const replacement = pendingRosters.get(view);
+    if (!replacement || replacement !== entry.refreshing) throw Error('Device enrollment changed');
+    return abortable(replacement.devices, signal);
+  }
   return devices;
 }
 
