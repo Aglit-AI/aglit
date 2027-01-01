@@ -8,7 +8,7 @@ import { confirmHumanSession, gatePasskeyLogin, handlePasskeyPublic, handlePassk
 import { accountPasskeyPolicy, accountSessionCutoff, listActiveAccountSessions, revokeOtherAccountSessions, truncateIpAddress, updateAccountOAuthRefreshBinding, type SessionActivity } from '../services/passkey-service';
 import { summarizeClientEdgeLocation } from './remote-access/client-edge-location';
 import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode, xRequestTokenLimitExceeded, X_REQUEST_TOKEN_WINDOW_SECONDS } from './email-login-shared';
-import { enrolledComputerIdentities, enrolledComputerIdentity, isProjectPhoneDeviceId } from './computer-identity';
+import { enrolledComputerIdentities, enrolledComputerIdentity, isProjectPhoneDeviceId, matchesComputerPin } from './computer-identity';
 import { getTeamManagementActor, hasHumanAccountSession } from './team-management-access';
 import { isDeviceHeartbeat } from './device-telemetry';
 import { accountLoginAllowed } from './account-login-access';
@@ -5948,8 +5948,11 @@ app.post('/me/devices', requireAuth, clearSharedDeviceLists, async c => {
       normalizeRegisteredDeviceSpecs(existingDevice?.specs);
 
     const enrolled = await enrolledComputerIdentity(c.env, deviceId);
-    const pinned = await c.env.SUBDOMAIN_REGISTRY?.get<{ publicKeyFingerprint?: string }>(`device-tunnel-binding:${deviceId}`, 'json');
-    if (publicKeyFingerprint && [existingDevice?.publicKeyFingerprint, pinned?.publicKeyFingerprint, enrolled?.publicKeyFingerprint].some(pin => pin && pin !== publicKeyFingerprint))
+    const pinned = await c.env.SUBDOMAIN_REGISTRY?.get<{ publicKey?: string; publicKeyFingerprint?: string }>(
+      `device-tunnel-binding:${deviceId}`, 'json');
+    const fingerprint = publicKeyFingerprint;
+    if (fingerprint && [existingDevice, pinned, enrolled].some(pin =>
+      pin?.publicKeyFingerprint && !matchesComputerPin(pin, fingerprint)))
       return c.json({ error: 'Computer key differs; existing identity preserved' }, 409);
     const newDevice: DeviceRegistration = {
       ...(existingDevice ?? {}),

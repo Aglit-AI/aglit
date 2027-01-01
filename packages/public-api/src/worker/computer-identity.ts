@@ -30,6 +30,22 @@ function rsaKeyMatchesFingerprint(publicKey: string, fingerprint: string): boole
   return matches;
 }
 
+// Legacy tunnel records fingerprinted the PEM text. Require that exact digest
+// AND the full SPKI fingerprint of the stored RSA key before accepting the same key.
+export function matchesComputerPin(
+  pin: { publicKey?: string; publicKeyFingerprint?: string },
+  fingerprint: string
+): boolean {
+  const stored = pin.publicKeyFingerprint;
+  if (!/^[a-f0-9]{64}$/.test(fingerprint)) return false;
+  if (stored === fingerprint) return true;
+  const pem = pin.publicKey;
+  return typeof stored === 'string' && /^[a-f0-9]{32}$/.test(stored) &&
+    typeof pem === 'string' && pem.length <= 8192 &&
+    createHash('sha256').update(pem).digest('hex').slice(0, 32) === stored &&
+    rsaKeyMatchesFingerprint(pem, fingerprint);
+}
+
 const computerKey = (deviceId: string) => `workspace-device:global:device:${encodeURIComponent(deviceId)}`;
 export async function hasPublishedComputer(env: ComputerIdentityEnv, deviceId: string) {
   return (await env.SCOPED_REMOTE_DEVICES?.get(computerKey(deviceId), { type: 'text', cacheTtlBypass: true } as any)) != null;
