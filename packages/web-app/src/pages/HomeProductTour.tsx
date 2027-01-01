@@ -327,7 +327,7 @@ export function HomeProductTour({ onRequestDemo }: HandoffProps) {
       <section className="home-tour-chapter" id="tour-desktop" tabIndex={-1} aria-labelledby="tour-desktop-title">
         <div className="home-tour-copy">
           <h3 id="tour-desktop-title">{tourChapters.team.label}</h3>
-          <p>An agent paused at checkout. Take control, remove the extra $8 and hand the cart back. This browser simulation uses sample data.</p>
+          <p>When an agent gets stuck, take control of its desktop. In this sample checkout, remove the extra $8 and hand control back to the agent.</p>
         </div>
         <div className="home-tour-stage"><TeamCollaborationDemo onRequestDemo={onRequestDemo} /></div>
         <HomeNextSection {...tourChapters.phone} />
@@ -335,7 +335,7 @@ export function HomeProductTour({ onRequestDemo }: HandoffProps) {
       <section className="home-tour-chapter home-tour-chapter--anywhere" id="tour-phone" aria-labelledby="tour-phone-title">
         <div className="home-tour-copy">
           <h3 id="tour-phone-title">{tourChapters.phone.label}</h3>
-          <p>Open proof, respond to approvals, or take control from your phone. The Zero Trust Relay keeps supported session traffic end-to-end encrypted, and each enrolled device checks access locally.</p>
+          <p>Tap Maya’s notification to see a screenshot of her work. Approve a request or take over her desktop from your phone. The Zero Trust Relay keeps supported session traffic end-to-end encrypted, and each enrolled device checks access locally.</p>
           <a href="/blog/private-tunnels-2fa-end-to-end-encryption">Read about encryption and device verification</a>
         </div>
         <div className="home-tour-stage home-tour-stage--phone home-tour-anywhere">
@@ -347,7 +347,7 @@ export function HomeProductTour({ onRequestDemo }: HandoffProps) {
       <section className="home-tour-chapter" id="tour-swarm" aria-labelledby="tour-swarm-title">
         <div className="home-tour-copy">
           <h3 id="tour-swarm-title">{tourChapters.swarm.label}</h3>
-          <p>Virtual Employees share a project and sync their work across devices, preserving overlapping edits for recovery. Add devices as your workload grows and distribute tasks across available workers.</p>
+          <p><strong>One shared folder. Three computers. One document.</strong> Share a project folder with your agents, then assign each a section of the checkout guide. They can work in parallel. Review overlapping edits before combining them.</p>
           <a className="home-tour-detail-link" href="/blog/multi-agent-development-real-devices-hmr-tailscale">How we build Aglit with Dev Swarm</a>
         </div>
         <div className="home-tour-stage"><HomeSwarmDemo /></div>
