@@ -45,7 +45,10 @@ async function preview(storage: FileStorageManager,
       query: { deviceId, employeeId },
     },
   }, async () => { throw Error('Remote notification required'); }, signal);
-  if (!response.ok || signal.aborted) return;
+  if (signal.aborted || response.status >= 500 || response.status === 408 || response.status === 404) {
+    throw Error('Notification preview unavailable');
+  }
+  if (!response.ok) return;
   const content = await response.json() as { title?: unknown; body?: unknown; thumbnailJpeg?: unknown };
   const body = previewText(content.body, 300);
   if (!body || signal.aborted) return;
@@ -81,8 +84,23 @@ export function startTeamNotifications(storage: FileStorageManager): () => void 
   const seen = new Set<string>();
   const active = new Set<Notification>();
   let disposed = false;
+  let nextBanner = 0;
+  let routineQueue = Promise.resolve();
+  const shutdown = new AbortController();
+  function pause(ms: number) {
+    return new Promise<void>(resolve => {
+      if (disposed || ms <= 0) return resolve();
+      const timer = setTimeout(done, ms);
+      function done() {
+        clearTimeout(timer);
+        shutdown.signal.removeEventListener('abort', done);
+        resolve();
+      }
+      shutdown.signal.addEventListener('abort', done, { once: true });
+    });
+  }
   const pending = new Map<string, {
-    timer: ReturnType<typeof setTimeout>; count: number; time: number; show: (count: number) => void;
+    timer: ReturnType<typeof setTimeout>; count: number; time: number; completion: boolean; show: (count: number) => void;
   }>();
 
   async function receive(input: unknown, scope: string) {
@@ -108,15 +126,19 @@ export function startTeamNotifications(storage: FileStorageManager): () => void 
     };
     if (category === 'approvals') return show(1);
     const group = JSON.stringify([scope, local, target.deviceId, target.employeeId, target.sessionId]);
+    const completion = category === 'todoCompleted';
     const batch = pending.get(group);
     if (batch) {
       batch.count++;
-      if (time >= batch.time) Object.assign(batch, { time, show });
+      // Never let a routine completion displace a reply or request for input.
+      if (batch.completion !== completion ? !completion : time >= batch.time) {
+        Object.assign(batch, { time, completion, show });
+      }
       return;
     }
     // Fixed window so a chat that keeps updating cannot postpone a banner forever.
     if (pending.size >= 128) flush(pending.keys().next().value!);
-    pending.set(group, { timer: setTimeout(() => flush(group), 30_000), count: 1, time, show });
+    pending.set(group, { timer: setTimeout(() => flush(group), 30_000), count: 1, time, completion, show });
   }
 
   function flush(group: string) {
@@ -132,50 +154,82 @@ export function startTeamNotifications(storage: FileStorageManager): () => void 
     const current = async () => await isCurrentNotificationScope(storage, scope) &&
       !disposed && local === getLocalSessionDeviceId();
     if (!await current()) return;
-    const deadline = AbortSignal.timeout(category === 'approvals' ? 3000 : previewTimeoutMs + 500);
+    const urgent = category === 'approvals';
+    const deadline = AbortSignal.timeout(urgent ? 3000 : 2 * previewTimeoutMs + 2000);
+    async function loadDetails() {
+      try {
+        return await preview(storage, target, eventId);
+      } catch {
+        if (urgent || disposed) return;
+        await pause(1200);
+        if (deadline.aborted || disposed || !await current()) return;
+        return preview(storage, target, eventId);
+      }
+    }
     const [devices, details] = await Promise.all([
       readEnrolledAccountDevices(storage, AbortSignal.timeout(category === 'approvals' ? 2500 : 5000)).catch(() => []),
       Promise.race([
-        preview(storage, target, eventId).catch(() => undefined),
+        loadDetails().catch(() => undefined),
         new Promise<undefined>(resolve => deadline.addEventListener('abort', () => resolve(undefined), { once: true })),
       ]),
     ]);
     const label = previewText(devices.find(device => device.deviceId === target.deviceId)?.deviceName, 70);
-    if (!await current() || time < Date.now() - maxAge) return;
-    const title = bannerTitle(label, details?.title) + (count > 1 ? ' · ' + count + ' updates' : '');
-    const body = details?.body || messages[category];
-    const banner = new Notification({
-      title, body, silent: category !== 'approvals',
-      // Custom toast XML replaces Electron's icon binding. Use its native
-      // image template on both platforms whenever there is a thumbnail.
-      ...(details?.icon ? { icon: details.icon } : {}),
-      ...(process.platform === 'win32' && !details?.icon ? {
-        toastXml: '<toast duration="long"><visual><binding template="ToastGeneric"><text>' +
-          xmlText(title) + '</text><text>' + xmlText(body) + '</text></binding></visual>' +
-          (category === 'approvals' ? '' : '<audio silent="true"/>') + '</toast>',
-      } : {}),
-    });
-    active.add(banner);
-    const release = () => { active.delete(banner); };
-    banner.once('close', release);
-    banner.once('failed', () => {
-      release();
-      console.warn('[DesktopNotifications] OS presentation failed');
-    });
-    banner.once('click', () => {
-      release();
-      void (async () => {
-        if (!await current()) return;
-        const origin = new URL(getAppBaseUrl());
-        if (origin.protocol !== 'https:') return;
-        if (/^(dev|staging)\.aglit\.ai$/.test(origin.hostname)) origin.hostname = 'console.' + origin.hostname;
-        const destination = new URL(buildChatSessionPath(target), origin.origin);
-        if (destination.origin === origin.origin) await shell.openExternal(destination.href);
-      })().catch(() => console.warn('[DesktopNotifications] Could not open the original chat'));
-    });
-    banner.show();
-    // Some OS versions never report dismissal. Bound retained click handlers.
-    if (active.size > 64) active.delete(active.values().next().value!);
+    if (disposed) return;
+    if (!details) {
+      console.warn('[DesktopNotifications] Preview unavailable', category, deadline.aborted ? 'deadline' : 'lookup');
+      // A bare completion gives no indication of which step finished.
+      if (category === 'todoCompleted') return;
+    }
+    if (urgent) return display();
+    // Separate bursts across chats. Approvals bypass the queue and reset the gap.
+    const queued = routineQueue.then(display);
+    routineQueue = queued.catch(() => {});
+    return queued;
+
+    async function display() {
+      while (!disposed) {
+        if (time < Date.now() - maxAge) return;
+        if (!urgent) await pause(nextBanner - Date.now());
+        if (disposed || !await current() || time < Date.now() - maxAge) return;
+        if (urgent || Date.now() >= nextBanner) break;
+      }
+      if (disposed) return;
+      const title = bannerTitle(label, details?.title) + (count > 1 ? ' · ' + count + ' updates' : '');
+      const body = details?.body || messages[category];
+      const banner = new Notification({
+        title, body, silent: category !== 'approvals',
+        // Custom toast XML replaces Electron's icon binding. Use its native
+        // image template on both platforms whenever there is a thumbnail.
+        ...(details?.icon ? { icon: details.icon } : {}),
+        ...(process.platform === 'win32' && !details?.icon ? {
+          toastXml: '<toast duration="long"><visual><binding template="ToastGeneric"><text>' +
+            xmlText(title) + '</text><text>' + xmlText(body) + '</text></binding></visual>' +
+            (category === 'approvals' ? '' : '<audio silent="true"/>') + '</toast>',
+        } : {}),
+      });
+      active.add(banner);
+      const release = () => { active.delete(banner); };
+      banner.once('close', release);
+      banner.once('failed', () => {
+        release();
+        console.warn('[DesktopNotifications] OS presentation failed');
+      });
+      banner.once('click', () => {
+        release();
+        void (async () => {
+          if (!await current()) return;
+          const origin = new URL(getAppBaseUrl());
+          if (origin.protocol !== 'https:') return;
+          if (/^(dev|staging)\.aglit\.ai$/.test(origin.hostname)) origin.hostname = 'console.' + origin.hostname;
+          const destination = new URL(buildChatSessionPath(target), origin.origin);
+          if (destination.origin === origin.origin) await shell.openExternal(destination.href);
+        })().catch(() => console.warn('[DesktopNotifications] Could not open the original chat'));
+      });
+      banner.show();
+      nextBanner = Date.now() + 6000;
+      // Some OS versions never report dismissal. Bound retained click handlers.
+      if (active.size > 64) active.delete(active.values().next().value!);
+    }
   }
 
   const stop = followDesktopBanners(storage, (data, scope) => {
@@ -183,6 +237,7 @@ export function startTeamNotifications(storage: FileStorageManager): () => void 
   });
   return () => {
     disposed = true;
+    shutdown.abort();
     stop();
     for (const batch of pending.values()) clearTimeout(batch.timer);
     pending.clear();
