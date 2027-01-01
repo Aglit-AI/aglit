@@ -9,12 +9,12 @@ export const FILE_RESULT_PROOF_GUIDANCE =
 
 /** Shared agent-facing completion contract; keep it on every todo tool projection. */
 export const TODO_COMPLETION_GUIDANCE =
-  'Verify the requested outcome before calling p1_todo action="mark_done". Include a completionSummary describing what changed, the check and any limits. ' +
+  'Call p1_todo action="mark_done" immediately after verifying each item, before starting the next. Include a completionSummary describing what changed, the check and any limits. ' +
   'For the last open todo, pass an inspected proof.filePath or proof.assetUri on the first call. Reuse a matching capture or output from the actual check. ' +
   FILE_RESULT_PROOF_GUIDANCE + ' ' +
-  'Earlier todos can use proof.toolExecutionId or automatically attach the newest successful source result since the todo was created. Run the check before marking done. ' +
+  'For visual changes inspect a matched before/after comparison and attach it as one image. Use just one proof field. Reserve execution IDs or automatic previews for earlier nonvisual checks. ' +
   'For visible fixes, reproduce the original case in the tested app and inspect a screenshot or recording at each requested width. For nonvisual bugs, preserve the real reproducer or regression output. ' +
-  'Mark verified todos done before the final reply. Leave blocked or unverified work open. Never add a todo just to publish proof elsewhere. ' +
+  'Leave blocked or unverified work open. Never add a todo just to publish proof elsewhere. ' +
   TASK_FINAL_REPLY_GUIDANCE;
 
 /** Returned when the last open to-do is marked done without proof a person can check. */

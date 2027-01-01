@@ -17,7 +17,11 @@ export async function publishChatAttention(
   recipientEmails: readonly string[]
 ): Promise<ChatAttentionData | null> {
   const source = payload.data ?? {};
-  const attentionKind = payload.type === 'task_created' ? 'open_window' : source.attentionKind;
+  // A finished step belongs to its existing task. Project it into the shared
+  // task-update stream without changing the native todo category or actions.
+  const todo = payload.type === 'todo_completed';
+  if (todo && !recipientEmails.length) return null;
+  const attentionKind = todo || payload.type === 'task_created' ? 'open_window' : source.attentionKind;
   if (
     attentionKind !== 'speak' &&
     attentionKind !== 'reply' &&
@@ -26,7 +30,7 @@ export async function publishChatAttention(
     attentionKind !== 'open_window'
   )
     return null;
-  const notificationType = payload.type;
+  const notificationType = todo ? 'task_updated' : payload.type;
   if (
     notificationType !== 'task_created' &&
     notificationType !== 'task_updated' &&
