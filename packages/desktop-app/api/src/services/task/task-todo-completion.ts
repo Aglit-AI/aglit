@@ -1,3 +1,4 @@
+import { readAgentChatPolicy } from "./agent-chat-policy";
 import type { Task, SessionTodoItem, UpdateTaskRequest } from "@aglit-ai/types";
 
 /** Match the legacy file formats used by the task progress reader. */
@@ -25,6 +26,14 @@ export function taskTodoReviewUpdate(
   const readyForReview = (todos.length > 0 || allowEmptyChecklist) && todos.every(item =>
     item.status === "completed" || item.status === "cancelled"
   );
+  // Only explicit opt-outs bypass review. Reconcile previously stranded
+  // one-time tasks without reopening held work or marking human approval.
+  if (readAgentChatPolicy(task)?.requireReview === false) {
+    if (task.status !== "active" && task.status !== "ready_for_review") return null;
+    if (readyForReview && (allowEmptyChecklist || todos.some(item => item.status === "completed"))) {
+      return { status: "completed", nextRunAt: null, waitingReason: null };
+    }
+  }
   if (task.status === "ready_for_review") {
     return readyForReview ? null : { status: "active" };
   }

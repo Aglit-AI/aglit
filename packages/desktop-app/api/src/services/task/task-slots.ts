@@ -119,6 +119,23 @@ async function request(storage: FileStorageManager, group: Group,
   return result;
 }
 
+// Inherit IDs as a pair only for an unspecified assignment. Never replay
+// cached limits or the source employee's identity on a different computer.
+export function childConcurrencyIds(parent: unknown) {
+  const group = taskGroup(parent);
+  if (!group) return {};
+  return {
+    ...(group.teamConcurrencyId ? {teamConcurrencyId: group.teamConcurrencyId} : {}),
+    ...(group.employeeConcurrencyId ? {employeeConcurrencyId: group.employeeConcurrencyId} : {}),
+  };
+}
+
+export function hasConcurrencyAssignment(input: unknown): boolean {
+  const row = input as Definition;
+  return row.teamConcurrencyId !== undefined || row.employeeConcurrencyId !== undefined ||
+    row.teamMaxConcurrency !== undefined || row.employeeMaxConcurrency !== undefined;
+}
+
 export async function configureTaskGroup(storage: FileStorageManager, input: Definition, employeeId?: string) {
   const {teamConcurrencyId,employeeConcurrencyId,teamMaxConcurrency,employeeMaxConcurrency} = input;
   if ([teamConcurrencyId,employeeConcurrencyId,teamMaxConcurrency,employeeMaxConcurrency].every(v => v === undefined))

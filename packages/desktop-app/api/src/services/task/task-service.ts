@@ -25,7 +25,7 @@ import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { fetchTeamEnergySummary } from '../provider/team-energy-service';
 import { desktopTeamExtension } from '../../edition';
 import { getConfiguredTeamId } from '../remote/configured-team';
-import { configureTaskGroup } from './task-slots';
+import { childConcurrencyIds, configureTaskGroup, hasConcurrencyAssignment } from './task-slots';
 import { teamTaskIds } from './team-task-ids';
 import { broadcastSessionEventGlobally, emitEventToSession } from '../chat/chat-orchestrator-service';
 import { ensureCanonicalStandupChat, stableStandupTitle } from '@aglit-ai/runtime-api/node/conversations/canonical-standup-chat';
@@ -3233,7 +3233,11 @@ export class TaskService {
       throw new Error('A synced project must be attached to a newly provisioned task chat');
 
     if (trustedIdentity?.delegatedExecution?.role !== 'manager') {
-      const group = await configureTaskGroup(this.storageManager, payload, getTaskDefinitionEmployeeId(taskWithoutTicket));
+      const assignment = participantParent && !trustedIdentity?.reassignmentOrigin &&
+        !trustedIdentity?.completionOf && !hasConcurrencyAssignment(payload)
+        ? childConcurrencyIds(participantParent)
+        : payload;
+      const group = await configureTaskGroup(this.storageManager, assignment, getTaskDefinitionEmployeeId(taskWithoutTicket));
       if (group) Object.assign(taskWithoutTicket, group);
     }
     const task = await this.assignTaskTicketFields(taskWithoutTicket, {

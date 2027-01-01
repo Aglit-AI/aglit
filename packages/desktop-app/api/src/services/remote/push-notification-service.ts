@@ -328,6 +328,20 @@ function isVagueNotificationReason(message: string | undefined): boolean {
   );
 }
 
+// Capture an inline progress image before formatting Markdown as plain text.
+// Only accept a relative image from this exact session, never a remote URL,
+// another worker's proof, or a file link in a quoted code example.
+function inlineNotificationImage(message: string | undefined, employeeId: string, sessionId?: string) {
+  if (!sessionId || !message) return;
+  const text = stripInternalTaskInstructions(message).replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, '');
+  const images = /!\[[^\]\n]*\]\((\/session-assets\/[\w./-]+\.(?:png|jpe?g|webp|avif|gif))\)/gi;
+  for (const match of text.matchAll(images)) {
+    const path = match[1];
+    if (path && !path.includes('/../') && !path.includes('/./') &&
+        notificationProofAssetUri(path, { employeeId, sessionId }) === path) return path;
+  }
+}
+
 function notificationProofImagePayload(imageUrl: string | undefined): Record<string, string> {
   const trimmed = typeof imageUrl === 'string' ? imageUrl.trim() : '';
   return trimmed ? { imageUrl: trimmed, proofImageUrl: trimmed } : {};
@@ -2433,6 +2447,9 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
     const taskLabel = notificationFallbackBody(options.taskName, 'Task updated');
     const statusLabel = notificationFallbackBody(options.status, 'updated');
     const isCompleted = /^(completed|complete|done|finished|succeeded|success)$/i.test(statusLabel);
+    const proofImage = options.imageUrl?.trim() || inlineNotificationImage(
+      isCompleted ? options.finalMessage : options.progressMessage, employeeId, options.sessionId
+    );
     const completionMessage = notificationFallbackBody(options.finalMessage, '');
     if (isCompleted && !completionMessage) {
       console.warn(
@@ -2498,7 +2515,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
       taskRunId: options.taskRunId,
       taskUpdateInterval: options.taskUpdateInterval,
       attentionKind: options.attentionKind,
-      ...notificationProofImagePayload(options.imageUrl),
+      ...notificationProofImagePayload(proofImage),
     };
     const notificationSpec = createTaskNotificationSpec(taskId, options.sessionId);
     return this.sendToUser(
@@ -2510,7 +2527,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
         actionable: Boolean(actionCredential),
         ...(actionCredential ? { category: 'session_reply', autoDismiss: false } : {}),
         data: commonData,
-        ...notificationProofImagePayload(options.imageUrl),
+        ...notificationProofImagePayload(proofImage),
       },
       {
         ...commonData,
@@ -2550,6 +2567,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
     const notificationType = isSpeak || replyEvent ? 'task_updated' : 'session_completed';
     const taskIdentity = notificationTaskIdentity(options?.taskTicketId, options?.taskName);
     const taskPublicId = options?.taskTicketId?.trim();
+    const proofImage = options?.imageUrl?.trim() || inlineNotificationImage(options?.finalMessage, employeeId, sessionId);
     const taskFinalMessage = notificationFallbackBody(options?.finalMessage, '');
     if (!isSpeak && taskIdentity && !taskFinalMessage) {
       console.warn(
@@ -2566,7 +2584,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
     );
     const completionContentHash = crypto
       .createHash('sha256')
-      .update(`${genericTitle}\0${genericBody}\0${options?.imageUrl ?? ''}`)
+      .update(`${genericTitle}\0${genericBody}\0${proofImage ?? ''}`)
       .digest('hex');
     // Recurring runs reuse their chat. Suppress retries of the same handoff,
     // while allowing a later run's distinct result to reach the user.
@@ -2615,7 +2633,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
       isRecurring: options?.isRecurring,
       allowedNotificationRecipientEmails: options?.allowedNotificationRecipientEmails,
       deepLink,
-      ...notificationProofImagePayload(options?.imageUrl),
+      ...notificationProofImagePayload(proofImage),
     };
 
     const payload: PushNotificationPayload = {
@@ -2648,9 +2666,9 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
           : options?.taskName
             ? 'taskCompleted'
             : 'chatReplies',
-          ...(options?.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
+          ...(proofImage ? { proofImageUrl: proofImage } : {}),
       },
-      ...notificationProofImagePayload(options?.imageUrl),
+      ...notificationProofImagePayload(proofImage),
     };
 
     const results = await this.sendToUser(accessToken, payload, sensitivePayload, {
@@ -2727,6 +2745,8 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
         deviceId: notificationDeviceId,
         }
     );
+    const proofImage = options.imageUrl?.trim() ||
+      inlineNotificationImage(options.completionSummary, employeeId, sessionId);
     const sensitivePayload = {
       type: 'todo_completed',
       notificationSpec: createRoutedNotificationSpec('todo'),
@@ -2742,7 +2762,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
       taskTicketId: options.taskTicketId,
       allowedNotificationRecipientEmails: options.allowedNotificationRecipientEmails,
       deepLink,
-      ...notificationProofImagePayload(options.imageUrl),
+      ...notificationProofImagePayload(proofImage),
     };
 
     const payload: PushNotificationPayload = {
@@ -2763,9 +2783,9 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
         agentName: options.agentName,
         toolExecutionId: options.toolExecutionId,
         toolName: options.toolName,
-        ...(options.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
+        ...(proofImage ? { proofImageUrl: proofImage } : {}),
       },
-      ...notificationProofImagePayload(options.imageUrl),
+      ...notificationProofImagePayload(proofImage),
     };
 
     const results = await this.sendToUser(accessToken, payload, sensitivePayload);
