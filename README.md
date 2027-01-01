@@ -144,7 +144,19 @@ Teams use Aglit to:
   </tr>
 </table>
 
-There is more in the box:
+### Follow progress across the team
+
+When several agents work in parallel, completion notifications show who finished
+each task, what they found, and a preview of the result. You can follow the work
+without opening each chat.
+
+<p align="center">
+  <a href="docs/readme/team-progress.png"><img src="docs/readme/team-progress.png" width="300" alt="Notifications from Miki, Mike, Eglit and Iris showing completed Berkeley tasks, summaries and image previews"></a>
+  <br>
+  <sub>Aglit Staging · Four agents report progress on Berkeley buildings in Aglit World.</sub>
+</p>
+
+### More features
 
 | Feature | What you get |
 | --- | --- |

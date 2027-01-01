@@ -1,3 +1,4 @@
+import { RelayDesktopPreview } from './RelayDesktopPreview';
 import { appControlInterface, phoneControlInterface } from '@aglit-ai/types/device-control';
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import { isHostDesktopStream } from './hostDesktopStream';
@@ -642,6 +643,34 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const watchOnly = webRtcInputSessionBinding && webRtcInputSessionBinding.viewerStateKey === webRtcStateKey &&
     webRtcInputSessionBinding.webrtcSessionId === webRtcSessionIdRef.current &&
     webRtcInputSessionBinding.webrtcSessionId.startsWith('rdw-watch-');
+  // Keep admission scoped to this mounted viewer across ICE retries. Stopping
+  // the peer clears its input binding, so the preview needs its own scope.
+  const previewScope = deviceId && remoteAccountEmail && remoteRuntimeAuthReady &&
+    streamType === 'desktop' && !registeredDeviceId && !selectedPeripheral &&
+    !isPreview && (desktopDisplayId ?? 1) === 1 && !isCustomerHostGuestView()
+    ? JSON.stringify([remoteCacheEpoch, remoteAccountEmail, deviceId, mediaScopeKey, webRtcStateKey])
+    : null;
+  const [admittedPreview, setAdmittedPreview] = useState<string | null>(null);
+  const bindViewer = useCallback((binding: WebRtcInputSessionBinding | null) => {
+    setWebRtcInputSessionBinding(binding);
+    if (binding) {
+      setAdmittedPreview(binding.viewerStateKey === webRtcStateKey &&
+        binding.webrtcSessionId.startsWith('rdw-watch-') ? previewScope : null);
+    }
+  }, [previewScope, webRtcStateKey]);
+  useEffect(() => {
+    setAdmittedPreview(scope => scope === previewScope ? scope : null);
+  }, [previewScope]);
+  const [relayScope, setRelayScope] = useState<string | null>(null);
+  useEffect(() => {
+    if (!previewScope || admittedPreview !== previewScope || webRtcConnected) {
+      setRelayScope(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setRelayScope(previewScope), 9000);
+    return () => window.clearTimeout(timer);
+  }, [admittedPreview, previewScope, webRtcConnected]);
+  const relayPreview = Boolean(previewScope && relayScope === previewScope && admittedPreview === previewScope && !webRtcConnected);
   // Native presentation IDs are not the server-owned chat lease used for input.
   // A changed target or peer must wait for its own resolved binding.
   const inputSessionId =
@@ -1014,7 +1043,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     setWebRtcBootstrapping,
     setWebRtcConnected,
     setWebRtcInputReady,
-    onInputSessionBinding: setWebRtcInputSessionBinding,
+    onInputSessionBinding: bindViewer,
     setDesktopInputControl,
     takeDesktopInputControlRef,
     desktopControlTakenOver: desktopControlTakenOver !== null,
@@ -1024,7 +1053,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc:
-      shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(employeeId)) &&
+      !relayPreview && shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(employeeId)) &&
       (!registeredDeviceId || Boolean(deviceId)),
     streamId: webrtcStreamId,
     streamType,
@@ -1620,6 +1649,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
   if (!shouldAttachOwnedDedicatedWebRtc) {
     return nativeConnectionDetails;
+  }
+
+  if (relayPreview && deviceId && documentVisible && webRtcClientActive) {
+    return <RelayDesktopPreview key={previewScope} deviceId={deviceId} />;
   }
 
   const cursorOverlay = localCursorOverlay.visible
