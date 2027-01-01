@@ -31,6 +31,42 @@ function candidate(row, group, now) {
     measured:Math.min(...times),cores:Math.max(1,d.cpu_core_count || 1)};
 }
 
+// Ordinary creates choose one authorized owner at submission. No speculative
+// submits or fallback sends: a timeout may follow a successful remote create.
+async function chooseTaskOwner(call, args) {
+  const groups = new Map();
+  if (args.employeeConcurrencyId) {
+    let cursor;
+    const seen = new Set();
+    do {
+      const page = await call('p1_employee',{action:'list_tasks',groups_only:true,...(cursor ? {cursor} : {})});
+      if (!Array.isArray(page.groups) || page.partial || (page.has_more && !page.next_cursor) ||
+          seen.has(page.next_cursor)) throw Error('Cannot verify employee group limits. No task submitted.');
+      for (const group of page.groups) {
+        if (group.scope === 'employee' && group.id === args.employeeConcurrencyId)
+          groups.set(group.employeeId, group);
+      }
+      cursor = page.next_cursor;
+      seen.add(cursor);
+    } while (cursor);
+  }
+  const roster = await call('p1_employee',{action:'list',include_capacity:true});
+  const now = Date.now();
+  const ranked = [];
+  for (const row of workers(roster)) {
+    const group = groups.get(row.employee_id);
+    if (group && args.employeeMaxConcurrency !== undefined && group.limit !== args.employeeMaxConcurrency) continue;
+    const worker = candidate(row,group || {inUse:0,limit:args.employeeMaxConcurrency},now);
+    if (!worker || worker.limit === 0) continue;
+    const full = worker.limit !== undefined && worker.inUse >= worker.limit;
+    const score = (worker.active + worker.queue) / worker.cores + (worker.cpu + worker.memory) / 200;
+    ranked.push({employee:worker.employee,full,score,tie:Math.random()});
+  }
+  ranked.sort((a,b)=>Number(a.full)-Number(b.full) || a.score-b.score || a.tie-b.tie);
+  if (!ranked.length) throw Error('No eligible employee with fresh capacity. No task submitted. Check aglit employees list --capacity or specify --employee EMPLOYEE_ID.');
+  return ranked[0].employee;
+}
+
 // One authority per registered source profile. Never keep a transaction open
 // across network I/O or repeat an ambiguous submission.
 async function place({plan,call,control,employee,configPath,start,submit}) {
@@ -151,4 +187,4 @@ async function place({plan,call,control,employee,configPath,start,submit}) {
     return {decision:'submitted',selected,task};
   } finally { db.close(); }
 }
-module.exports={workers,place};
+module.exports={workers,place,chooseTaskOwner};

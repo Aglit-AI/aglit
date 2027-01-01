@@ -16,6 +16,19 @@ The scheduler validates persisted task definitions against their version and too
 
 Durable run records and leases prevent duplicate execution. Recover an interrupted run with the existing task, run, and chat IDs; startup or a generation change alone is not permission to create a replacement. A normal follow-up after a successful run does not reopen that run. Preserve explicit pauses during recovery.
 
+## Choose who receives a CLI task
+
+Run `aglit tasks create --name "Review the release" --file task.md --dry-run --json`
+to preview the employee selected from the enrolled team. Omission and
+`--employee any` have the same meaning. Replace `--dry-run` with `--status active`
+to submit, or remove it to save a draft. Check `selected` in the result.
+Use `--employee EMPLOYEE_ID` for device-specific work.
+
+Selection happens at creation. To choose from a project-specific list of
+employees at dispatch, [import a queue](../packages/cli/README.md#durable-task-queues)
+and omit the row's `owner`. See the [CLI examples](../packages/cli/README.md#assign-a-task-to-the-team)
+for capacity checks and retry guidance.
+
 ## Team and employee concurrency
 
 Use a team group to cap work across employees and an employee group to cap each assignee's share. For example, twenty building jobs can run across the team, with at most four per employee. Assign tasks to the intended employees as usual. A concurrency ID does not select an employee or prevent duplicate submissions.
