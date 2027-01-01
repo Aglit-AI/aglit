@@ -2,19 +2,24 @@
 
 See the [quick start and feature guide](../packages/cli/README.md).
 
-## Reserve Codex usage for individual work
+## Reserve model usage for individual work
 
-Run these commands on each computer hosting Codex accounts in the team pool.
+Run these commands on each computer hosting accounts in the team pool.
 Use `aglit-staging` for Staging. The reserve defaults to **off** per Desktop profile.
 
 ```sh
-aglit models pool-reserve 10
+aglit models pool-reserve 15
 aglit models pool-reserve status --json
 aglit models pool-reserve off
 ```
 
-Set a whole percentage from 1 through 99. At 10, new pooled requests skip a
-login once any usage window has 10% or less remaining. A login with missing
+The reserve applies to every provider on this host. **Providers without
+percentage readings are excluded while the reserve is on.** Currently Codex
+supplies these readings. An early or unscheduled reset takes effect on the
+next fresh reading, subject to provider availability and retry delays.
+
+Set a whole percentage from 1 through 99. At 15, new pooled requests skip a
+login once any usage window has 15% or less remaining. A login with missing
 or stale readings waits for fresh data. It returns when every reported window
 is above the reserve and the provider permits use. No saved membership changes.
 
