@@ -12,7 +12,7 @@ import {
 import { Context, Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { SubdomainManagementService } from '../core/services/subdomain-management-service';
-import { enrolledComputerIdentity } from './computer-identity';
+import { enrolledComputerIdentity, matchesComputerPin } from './computer-identity';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import { randomBytes, verify } from 'node:crypto';
 import { allowedTailscaleRoute, fetchDeviceRequest, privateDevicePort, tailscaleRouteKey, usesPrivateDeviceTransport, type PrivateDeviceTransportEnv } from './remote-access/private-device-transport';
@@ -300,7 +300,7 @@ const provisionDeviceTunnel = async (
   const existingBinding = await env.SUBDOMAIN_REGISTRY.get<DeviceTunnelBinding>(bindingKey, 'json');
   if (
     existingBinding &&
-    existingBinding.publicKeyFingerprint !== requestData.fingerprint
+    !matchesComputerPin(existingBinding, requestData.fingerprint)
   ) {
     return createErrorResponse('Forbidden', 'Device id is bound to a different key.');
   }
