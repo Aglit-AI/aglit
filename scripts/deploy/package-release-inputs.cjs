@@ -299,6 +299,7 @@ const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/desktop-app/api/src/services/provider/model-connection-broker.ts',
  'packages/desktop-app/api/src/services/provider/provider-sync-demand.ts',
  'packages/desktop-app/api/src/services/provider/team-model-account-pool.ts',
+ 'packages/desktop-app/api/src/services/provider/team-pool-reserve.ts',
  'packages/desktop-app/api/src/services/provider/user-model-connections.ts',
  'packages/desktop-app/api/src/services/remote/account-notification-revisions.ts',
  'packages/desktop-app/api/src/services/remote/notification-presentation-journal.ts',
