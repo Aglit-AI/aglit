@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import path from 'node:path';
+import { BlockList, isIPv4 } from 'node:net';
 import { networkInterfaces } from 'node:os';
 
 export type PeerAddress = { address: string; port: number };
@@ -22,9 +23,28 @@ export function directAddresses() {
   }).sort((a,b) => Number(a.includes(':')) - Number(b.includes(':'))).slice(0,4);
 }
 
+// A subnet match only prioritizes an existing offer. The native dialer
+// still checks every address and the TLS upgrade still pins the peer.
+export function preferredLanEndpoint(endpoints: PeerAddress[]) {
+  if (process.platform !== 'darwin') return;
+  try {
+    const lan = new BlockList();
+    for (const [name, entries] of Object.entries(networkInterfaces())) {
+      if (!/^en[0-9]+$/.test(name)) continue;
+      for (const entry of entries ?? []) {
+        if (entry.internal || entry.family !== 'IPv4' || !entry.cidr ||
+            !/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(entry.address)) continue;
+        const prefix = Number(entry.cidr.split('/')[1]);
+        if (prefix > 0 && prefix < 32) lan.addSubnet(entry.address, prefix);
+      }
+    }
+    return endpoints.find(peer => isIPv4(peer?.address) && lan.check(peer.address));
+  } catch { return; } // A network change must never prevent the normal dial.
+}
+
 // Each helper owns one isolated WireGuard stack. The parent's pipe and the
 // authenticated stream lifetime bound the child. Keys never appear in argv.
-export function startWireGuard(config: {peerKey:string; localPort:number} | {secret:string; offer:PeerRoute}) {
+export function startWireGuard(config: {peerKey:string; localPort:number} | {secret:string; offer:PeerRoute}, startupMs = 13000) {
   const devRoot = process.env.NODE_ENV === 'development' && process.env.AGLIT_DEV_SOURCE_ROOT;
   const file = process.platform === 'win32' ? 'aglit-wireguard.exe' : 'aglit-wireguard';
   const binary = devRoot ? path.join(devRoot,'packages/desktop-app/.build/wireguard',process.arch,file)
@@ -33,14 +53,14 @@ export function startWireGuard(config: {peerKey:string; localPort:number} | {sec
     const child = spawn(binary,[],{windowsHide:true,stdio:['pipe','pipe','ignore']});
     const close = () => { if (child.exitCode === null && !child.killed) child.kill(); };
     const role = 'localPort' in config ? 'listener' : 'dialer';
-    const fail = (reason: string) => {
+    const fail = (reason: string, retryable = false) => {
       clearTimeout(timer);
       close();
-      reject(Error(`Direct WireGuard connection unavailable (${role}: ${reason}).`));
+      reject(Object.assign(Error(`Direct WireGuard connection unavailable (${role}: ${reason}).`), { retryable }));
     };
-    const timer = setTimeout(() => fail('startup timed out'),13000);
+    const timer = setTimeout(() => fail('startup timed out'),startupMs);
     child.once('error',(error: NodeJS.ErrnoException) => fail('launch ' + (error.code ?? 'failed')));
-    child.once('exit',(code,signal) => fail('early exit ' + (signal ?? code)));
+    child.once('exit',(code,signal) => fail('early exit ' + (signal ?? code), role === 'dialer' && code === 1));
     child.stdin.on('error',() => fail('input closed'));
     child.stdout.on('error',() => fail('output closed'));
     let response = '';

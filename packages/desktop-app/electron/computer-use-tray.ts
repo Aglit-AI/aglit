@@ -25,7 +25,7 @@ function connectionMenu(routes: TrayConnections, openSettings: () => void) {
   const { files, desktop } = routes;
   const direct = files.direct + desktop.direct;
   const relay = files.relay + desktop.relay;
-  const title = direct && relay ? 'Mixed' : relay ? 'Relay' : direct ? 'Direct'
+  const title = direct && relay ? `${relay} on relay` : relay ? 'Relay' : direct ? 'Direct'
     : desktop.negotiating ? 'Connecting' : desktop.unknown ? 'Unknown' : '';
   const media = [
     routeText(desktop), desktop.negotiating && `${desktop.negotiating} connecting`,
@@ -33,10 +33,11 @@ function connectionMenu(routes: TrayConnections, openSettings: () => void) {
   ].filter(Boolean).join(' · ') || (desktop.available ? 'Idle' : 'Unavailable');
   const status = [`Projects & SSH — ${routeText(files) || 'Idle'}`, `Remote desktop — ${media}`];
   const tips = relay ? [
-    'For a faster direct connection',
-    'Use the same private network on both computers.',
+    'Direct connections can reduce lag and speed up transfers.',
+    'Use the same private Wi-Fi or Ethernet network.',
     'Allow Local Network access for Aglit on both Macs.',
-    'After transfers finish, reconnect to try direct again.',
+    ...(files.relay ? ['Finish transfers before reconnecting projects or SSH.'] : []),
+    ...(desktop.relay ? ['Reconnect the desktop viewer to retry direct.'] : []),
   ] : direct ? [
     'Direct connections already skip the relay.',
     'For faster transfers, try Ethernet or move closer to the Wi-Fi router.',
@@ -45,15 +46,17 @@ function connectionMenu(routes: TrayConnections, openSettings: () => void) {
     'Check Local Network access on both Macs if a connection fails.',
   ];
   const item: MenuItemConstructorOptions = {
-    label: relay ? 'Connections — How to speed up' : 'Connections & speed tips',
+    label: relay ? 'How to connect directly' : 'Connections & speed tips',
     submenu: [
       ...status.map(label => ({ label, enabled: false })),
       { type: 'separator' },
       ...tips.map(label => ({ label, enabled: false })),
-      { label: 'Open Local Network Settings…', click: openSettings },
+      ...(!relay ? [{ label: 'Open Local Network Settings…', click: openSettings }] : []),
     ],
   };
-  return { title, item, details: ' — ' + status.join(' · ') };
+  const summary = routeText({ direct, relay });
+  const details = ' — ' + status.join(' · ') + (relay ? '\nOpen the menu for a faster direct connection.' : '');
+  return { title, item, details, relay, summary };
 }
 
 type TrayActions = {
@@ -128,6 +131,14 @@ export function configureComputerUseTray(
   if (process.platform === 'win32' && environment === 'staging') {
     items.push({ label: 'STAGING', enabled: false }, { type: 'separator' });
   }
+  if (connection?.relay) {
+    items.push(
+      { label: connection.summary, enabled: false },
+      connection.item,
+      { label: 'Check Local Network Access…', click: actions.openLocalNetworkSettings },
+      { type: 'separator' },
+    );
+  }
   items.push(
     { label: 'Console', enabled: state?.consoleAvailable === true && !changingAccess, click: actions.openConsole },
     { label: 'Enable Remote Control', type: 'checkbox', checked: accessPreferred, icon: accessIcon,
@@ -139,7 +150,7 @@ export function configureComputerUseTray(
       click: () => actions.setLocalPreference('project-sync', !state?.projectSyncEnabled) },
     { type: 'separator' },
   );
-  if (connection) items.push(connection.item, { type: 'separator' });
+  if (connection && !connection.relay) items.push(connection.item, { type: 'separator' });
   if (state?.email) items.push({ label: state.email, enabled: false });
   if (needsComputerUseSetup(state)) {
     items.push({ label: 'Setup incomplete — Open CLI…', click: actions.finishSetup });
