@@ -18,7 +18,9 @@ export function preparePrivatePushPayload(
   }
   for (const key of ROUTING_KINDS) {
     const value = original[key];
-    if (typeof value === 'string' && /^[a-z_]{1,40}$/.test(value)) data[key] = value;
+    // Preference keys use camelCase. The relay validates them against the account settings.
+    const pattern = key === 'preferenceCategory' ? /^[a-z][a-zA-Z]{0,39}$/ : /^[a-z_]{1,40}$/;
+    if (typeof value === 'string' && pattern.test(value)) data[key] = value;
   }
   if (typeof original.createdAt === 'string' && Number.isFinite(Date.parse(original.createdAt))) {
     data.createdAt = new Date(original.createdAt).toISOString();
