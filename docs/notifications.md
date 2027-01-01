@@ -24,7 +24,11 @@ checks role and category preferences separately for each recipient. Muting a cat
 does not clear the Console inbox. Pipeline notices use a separate preference and
 are excluded from these chat banners.
 
-The OS shows a device label and an activity description. Clicking opens the original
+The desktop app requests the original notification title and body from the source
+over the encrypted device channel. The source checks viewer and recipient access.
+An offline source, unavailable details or denied access leaves a generic alert.
+OS preview settings apply, including on the lock screen. Windows requests a long
+toast. On Mac, select Persistent in Notifications. Clicking opens the original
 chat in the Console, where normal access checks apply. The stream carries no chat
 text or action credentials. Desktop banners are live only and do not replay on reconnect.
 Enable notifications for Aglit Computer Use in System Settings or Windows Settings.
