@@ -2177,8 +2177,8 @@ this.notifyTaskCreated(
           (!sessionId || task.chatSessionId === sessionId)) {
         const storage = container.resolve(FileStorageManager);
         const session = task.chatSessionId ?? top.chatSessionId;
-        const started = () => !!session && readSessionUserTurnTimestamps(
-          employeeStoragePath(PathManager.getUserDataPath(), top.employeeId!, 'sessions', session)
+        const started = (candidate = session) => !!candidate && readSessionUserTurnTimestamps(
+          employeeStoragePath(PathManager.getUserDataPath(), top.employeeId!, 'sessions', candidate)
         ).length > 0;
         if (!started()) {
           if (containsReservedAttribution(followUpMessage))

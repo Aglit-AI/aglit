@@ -19,7 +19,10 @@ interface InboxDatabase {
   close(): void;
 }
 
-function serialized<T>(operation: (db: InboxDatabase, root: string) => T): T {
+// Register a candidate before touching its timeline. If the process exits after
+// append but before COMMIT, a later host can reconcile the previous session.
+function serialized<T>(operation: (db: InboxDatabase, root: string) => T,
+  candidate?: [string, string, string]): T {
   const root = path.join(PathManager.getUserDataPath(), 'task-first-input');
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const { DatabaseSync } = require('node:sqlite') as { DatabaseSync: new (file: string) => InboxDatabase };
@@ -31,7 +34,12 @@ function serialized<T>(operation: (db: InboxDatabase, root: string) => T): T {
         UNIQUE(task,employee,id)
       );
       CREATE TABLE IF NOT EXISTS opened (task TEXT, employee TEXT, session TEXT, PRIMARY KEY(task,employee));
-      BEGIN IMMEDIATE`);
+      CREATE TABLE IF NOT EXISTS candidates (task TEXT, employee TEXT, session TEXT,
+        PRIMARY KEY(task,employee,session))`);
+    if (candidate) db.prepare(
+      'INSERT OR IGNORE INTO candidates SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM opened WHERE task=? AND employee=?)'
+    ).run(...candidate, candidate[0], candidate[1]);
+    db.exec('BEGIN IMMEDIATE');
     const result = operation(db, root);
     db.exec('COMMIT');
     return result;
@@ -40,7 +48,20 @@ function serialized<T>(operation: (db: InboxDatabase, root: string) => T): T {
   }
 }
 
-export function saveFirstInput(task: string, employee: string, entry: Entry, started: () => boolean) {
+function openingSession(db: InboxDatabase, task: string, employee: string, started: (session?: string) => boolean) {
+  const opened = db.prepare('SELECT session FROM opened WHERE task=? AND employee=?').get(task, employee);
+  if (opened) return opened.session;
+  for (const row of db.prepare('SELECT session FROM candidates WHERE task=? AND employee=?').all(task, employee)) {
+    const session = String(row.session);
+    if (started(session)) {
+      db.prepare('INSERT INTO opened VALUES(?,?,?)').run(task, employee, session);
+      db.prepare('DELETE FROM candidates WHERE task=? AND employee=?').run(task, employee);
+      return session;
+    }
+  }
+}
+
+export function saveFirstInput(task: string, employee: string, entry: Entry, started: (session?: string) => boolean) {
   const digest = createHash('sha256').update(JSON.stringify([
     entry.message, entry.author.kind, entry.author.id,
     entry.attachments.map(a => [a.label, a.mimeType, a.textContent, a.base64]),
@@ -52,7 +73,7 @@ export function saveFirstInput(task: string, employee: string, entry: Entry, sta
       if (existing.digest !== digest) throw new Error('Message ID already used for different input.');
       return true;
     }
-    if (db.prepare('SELECT 1 FROM opened WHERE task=? AND employee=?').get(task, employee) || started())
+    if (openingSession(db, task, employee, started) || started())
       return false;
     const attachments = entry.attachments.map(({ base64, ...attachment }) => {
       const extension = path.extname(attachment.resolvedPath);
@@ -68,17 +89,18 @@ export function saveFirstInput(task: string, employee: string, entry: Entry, sta
 }
 
 export function appendFirstInput<T>(task: string | undefined, employee: string, session: string,
-  started: () => boolean, append: (entries: Entry[]) => T): T {
+  started: (session?: string) => boolean, append: (entries: Entry[]) => T): T {
   if (!task) return append([]);
   return serialized(db => {
     if (started()) throw new Error('Task chat already started.');
-    const opened = db.prepare('SELECT session FROM opened WHERE task=? AND employee=?').get(task, employee);
-    if (opened?.session === session) throw new Error('Task opening input already saved.');
+    const opened = openingSession(db, task, employee, started);
+    if (opened === session) throw new Error('Task opening input already saved.');
     const entries = opened ? [] : db.prepare(
       'SELECT body FROM inputs WHERE task=? AND employee=? ORDER BY seq'
     ).all(task, employee).map(row => JSON.parse(String(row.body)) as Entry);
     const result = append(entries);
     db.prepare('INSERT OR IGNORE INTO opened VALUES(?,?,?)').run(task, employee, session);
+    db.prepare('DELETE FROM candidates WHERE task=? AND employee=?').run(task, employee);
     return result;
-  });
+  }, [task, employee, session]);
 }

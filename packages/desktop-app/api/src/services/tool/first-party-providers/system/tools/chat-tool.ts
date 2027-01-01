@@ -654,8 +654,9 @@ export class ChatTool extends ChatInvocationTool {
                 if (send.image_attachment?.path) files.push({ path: send.image_attachment.path, mimeType: send.image_attachment.mime_type });
                 const attachments = await this.processAttachments(files, location ?? PathManager.getUserDataPath());
                 const { author } = await this.getMessageAuthorMetadata(owner, context, session);
-                if (saveFirstInput(task.id, owner, { id, message: send.message, author, attachments }, () =>
-                  started() || task.status === 'completed' || task.status === 'ready_for_review')) {
+                if (saveFirstInput(task.id, owner, { id, message: send.message, author, attachments }, candidate =>
+                  candidate ? readSessionUserTurnTimestamps(this.getSessionPath(owner, candidate)).length > 0 :
+                    started() || task.status === 'completed' || task.status === 'ready_for_review')) {
                   const summary = 'Saved for the first run.';
                   return { content: [{ type: 'text', text: summary }], _meta: {
                     success: true, savedForFirstRun: true, taskId: task.id, employeeId: owner,
@@ -1770,7 +1771,9 @@ export class ChatTool extends ChatInvocationTool {
     if (error) return error;
     const opening = this.resolveTaskRuntimeIdentity(context);
     const { prompt, imageAttachment } = appendFirstInput(
-      opening?.taskId, employeeId, sessionId, () => readSessionUserTurnTimestamps(sessionPath).length > 0, entries => {
+      opening?.taskId, employeeId, sessionId, candidate => readSessionUserTurnTimestamps(
+        candidate && candidate !== sessionId ? this.getSessionPath(employeeId, candidate) : sessionPath
+      ).length > 0, entries => {
         const followUps = entries.map(({ id, author, message: body, attachments: files }) => {
           const start = attachments.length;
           attachments.push(...files);
