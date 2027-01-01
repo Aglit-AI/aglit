@@ -7880,8 +7880,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       </PersistentLiveStreamSurface>
     ) : null;
 
+  const headerModelPicker = canUseSessionActions ? chatModelPicker : draftModelPicker ?? chatModelPicker;
   const chatHeader = typeof headerOverride === 'function' ? headerOverride({
-    settingsId: settingsSessionId, blank: !sessionForTimeline.messages?.length,
+    settingsId: settingsSessionId, modelPicker: headerModelPicker, blank: !sessionForTimeline.messages?.length,
   }) : headerOverride ? (
     headerOverride
   ) : !hideHeader ? (
@@ -8158,7 +8159,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const settingsDialogPortal = (
     <ChatSettingsDialogPortal
       sessionId={settingsSessionId}
-      chatModelPicker={canUseSessionActions ? chatModelPicker : draftModelPicker ?? chatModelPicker}
+      chatModelPicker={headerModelPicker}
       employeeId={employeeId}
       allowSessionActions={canUseSessionActions}
       sessionIsActive={sessionIsActive}

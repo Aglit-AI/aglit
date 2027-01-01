@@ -20,7 +20,6 @@ import { ChatSearchInput } from '../chat/search/ChatSearchInput';
 import { AnchoredMenu } from '../AnchoredMenu';
 import { ApprovalOversightLauncher } from '../ApprovalOversightLauncher';
 import { ResponsiveOverlayMenuItem } from '../ResponsiveOverlay';
-import { UpgradeToProButton } from './UpgradeToProButton';
 import aglitWordmark from './aglit-wordmark.svg?inline';
 
 
@@ -361,12 +360,10 @@ export function EmployeePageHeader({
               style={{ mask: `url(${JSON.stringify(aglitWordmark)}) center / contain no-repeat` }}
             />
           </a>
-          {isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
           {selector && !isConsoleWeb && !compactHeader ? <div className="h-9 w-px bg-neutral-200" /> : null}
           {selector ? <div className={`aglit-remote-workspace-selector min-w-0 flex-1 ${chatSearch ? '' : 'lg:w-[220px] lg:flex-none'} ${compactHeader ? 'hidden' : 'block'}`}>
             {selector}
           </div> : null}
-          {!isConsoleWeb && !compactHeader ? <UpgradeToProButton /> : null}
         </div>
         {chatSearch}
         <div className={chatSearch ? 'flex min-w-0 items-center justify-end gap-2' : 'contents'}>
