@@ -179,6 +179,29 @@ export class ProjectSmbMounts {
     this.failures.delete(key);
     this.failureCounts.delete(key);
   }
+  // Pin a queued edit to the original enrollment and source, including across
+  // worker replacement. A drive letter or a mount directory alone is insufficient.
+  projectWriteTarget(file: string) {
+    for (const [key, mount] of this.mounts) {
+      const { record } = mount;
+      if (!record.folder.enabled || record.folder.role !== 'follow') continue;
+      const root = process.platform === 'darwin' ? this.fixedDirectory(record) : mount.directory;
+      if (!root) continue;
+      const relative = path.relative(root, file);
+      if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) continue;
+      return { key, root, ready: async () => {
+        const current = this.mounts.get(key);
+        if (!current?.directory || !current.record.folder.enabled || this.status(current.record).failure ||
+            path.relative(root, current.directory)) return false;
+        const available = process.platform === 'darwin'
+          ? await readableMacVolume(root) !== undefined
+          : !!current.remote && await this.hasWindowsDrive(record.scope.employeeId,
+              record.folder.account_group_id!, record.folder.team_id, root);
+        return available && this.mounts.get(key) === current;
+      }};
+    }
+    return undefined;
+  }
   // An unmounted share leaves an empty folder at the same path. Only wait
   // for an already supervised share, never open one on behalf of a file read.
   async waitForMacRemount(file: string): Promise<boolean> {
@@ -198,7 +221,7 @@ export class ProjectSmbMounts {
         await new Promise(resolve => setTimeout(resolve, 1000));
         if (await mounted()) return true;
       }
-      throw Error('Project share is reconnecting. Retry the file read shortly.');
+      throw Error('Project share is reconnecting. Retry the file operation shortly.');
     }
     return false;
   }

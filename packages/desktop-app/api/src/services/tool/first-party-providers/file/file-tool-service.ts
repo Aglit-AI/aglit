@@ -524,7 +524,7 @@ export async function statAuthorizedExistingFile(
     return { kind, session: scope.session, grants: [...scope.allowed], current: [...scope.current] };
   });
   const target = await resolveExistingPath(absolutePath).catch(async (error: NodeJS.ErrnoException) => {
-    if (operation !== 'view' || process.platform !== 'darwin' ||
+    if (process.platform !== 'darwin' ||
         !['ENOENT', 'ENXIO', 'ENOTCONN', 'ESTALE', 'EIO', 'ETIMEDOUT'].includes(error.code ?? '')) throw error;
     const { waitForMacProjectRemount } = await import('../../../devices/folder-sync-service');
     if (!await waitForMacProjectRemount(storageManager, absolutePath)) throw error;
@@ -907,4 +907,15 @@ export function createTextAssetEventMetadata(params: {
       ...(metadata || {}),
     },
   };
+}
+
+
+export async function supervisedWrite(file: string, employeeId: string, sessionId: string) {
+  if (process.platform !== 'win32' && (process.platform !== 'darwin' ||
+      !file.startsWith(path.join(os.homedir(), '.aglit-ai', 'project-mounts') + path.sep))) return;
+  const { projectWriteTarget } = await import('../../../devices/folder-sync-service');
+  const target = projectWriteTarget(storageManager, file);
+  if (!target) return;
+  const session = resolveSessionPath(storageManager, { employeeId, sessionId, ensureDirectory: true });
+  return { ...target, drafts: path.join(session, 'pending-project-edits') };
 }

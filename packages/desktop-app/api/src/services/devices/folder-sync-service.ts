@@ -182,3 +182,7 @@ export function activeFolderSyncTransfers(profile: string): number {
   const service = registry[registryKey]?.get(profile);
   return service?.engine.activeTransfers ?? 0;
 }
+
+export function projectWriteTarget(storage: FileStorageManager, file: string) {
+  return registry[registryKey]?.get(storage.userDataPath)?.mounts.projectWriteTarget(file);
+}
