@@ -11,7 +11,54 @@ export type ComputerUseTrayState = {
   stagedUpdateVersion?: string;
 };
 
+type Routes = { direct: number; relay: number };
+export type TrayConnections = {
+  files: Routes;
+  desktop: Routes & { negotiating: number; unknown: number; available: boolean };
+};
+
+function routeText({ direct, relay }: Routes) {
+  return [direct && `${direct} direct`, relay && `${relay} relay`].filter(Boolean).join(' · ');
+}
+
+function connectionMenu(routes: TrayConnections, openSettings: () => void) {
+  const { files, desktop } = routes;
+  const direct = files.direct + desktop.direct;
+  const relay = files.relay + desktop.relay;
+  const title = direct && relay ? 'Mixed' : relay ? 'Relay' : direct ? 'Direct'
+    : desktop.negotiating ? 'Connecting' : desktop.unknown ? 'Unknown' : '';
+  const media = [
+    routeText(desktop), desktop.negotiating && `${desktop.negotiating} connecting`,
+    desktop.unknown && `${desktop.unknown} unknown`,
+  ].filter(Boolean).join(' · ') || (desktop.available ? 'Idle' : 'Unavailable');
+  const status = [`Projects & SSH — ${routeText(files) || 'Idle'}`, `Remote desktop — ${media}`];
+  const tips = relay ? [
+    'For a faster direct connection',
+    'Use the same private network on both computers.',
+    'Allow Local Network access for Aglit on both Macs.',
+    'After transfers finish, reconnect to try direct again.',
+  ] : direct ? [
+    'Direct connections already skip the relay.',
+    'For faster transfers, try Ethernet or move closer to the Wi-Fi router.',
+  ] : [
+    'Use the same private network for a direct connection.',
+    'Check Local Network access on both Macs if a connection fails.',
+  ];
+  const item: MenuItemConstructorOptions = {
+    label: relay ? 'Connections — How to speed up' : 'Connections & speed tips',
+    submenu: [
+      ...status.map(label => ({ label, enabled: false })),
+      { type: 'separator' },
+      ...tips.map(label => ({ label, enabled: false })),
+      { label: 'Open Local Network Settings…', click: openSettings },
+    ],
+  };
+  return { title, item, details: ' — ' + status.join(' · ') };
+}
+
 type TrayActions = {
+  connections?: TrayConnections;
+  openLocalNetworkSettings(): void;
   openConsole(): void;
   finishSetup(): void;
   setLocalPreference(setting: 'remote-control' | 'project-sync', enabled: boolean): void;
@@ -39,11 +86,11 @@ function accessIndicator(enabled: boolean) {
   return nativeImage.createFromBitmap(pixels, { width, height, scaleFactor: 2 });
 }
 
-export function setDesktopTrayIdentity(tray: Tray, environment: TrayEnvironment, details = ''): void {
+export function setDesktopTrayIdentity(tray: Tray, environment: TrayEnvironment, details = '', route = ''): void {
   const label = environment === 'staging' ? 'STAGING' : environment === 'dev' ? 'DEV' : '';
   const scope = environment === 'staging' ? ' (STAGING)' : environment === 'dev' ? ' (Dev)' : '';
   tray.setToolTip('Aglit Computer Use' + scope + details);
-  if (process.platform === 'darwin') tray.setTitle(label);
+  if (process.platform === 'darwin') tray.setTitle([label, route].filter(Boolean).join(' · '));
 }
 
 // Use a distinct silhouette even when Windows or macOS renders the tray at 16px.
@@ -72,7 +119,8 @@ export function configureComputerUseTray(
   state?: ComputerUseTrayState,
   changingAccess = false,
 ): void {
-  setDesktopTrayIdentity(tray, environment);
+  const connection = actions.connections && connectionMenu(actions.connections, actions.openLocalNetworkSettings);
+  setDesktopTrayIdentity(tray, environment, connection?.details, connection?.title);
   // Signed-out setup defaults to requesting approval. Only the preference is checked.
   const accessPreferred = state?.anywhereAccessEnabled ?? Boolean(state && !state.email);
   const accessIcon = accessIndicator(accessPreferred);
@@ -91,6 +139,7 @@ export function configureComputerUseTray(
       click: () => actions.setLocalPreference('project-sync', !state?.projectSyncEnabled) },
     { type: 'separator' },
   );
+  if (connection) items.push(connection.item, { type: 'separator' });
   if (state?.email) items.push({ label: state.email, enabled: false });
   if (needsComputerUseSetup(state)) {
     items.push({ label: 'Setup incomplete — Open CLI…', click: actions.finishSetup });

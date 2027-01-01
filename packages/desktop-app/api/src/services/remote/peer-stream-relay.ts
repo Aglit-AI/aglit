@@ -33,6 +33,14 @@ function bridge(ws: WebSocket, socket: Socket) {
   stream.pipe(socket).pipe(stream);
 }
 
+// Match the listener side of this exact loopback connection. Both carriers
+// reach the same TLS listener, so a ticket alone cannot identify the winner.
+const relaySockets = new Map<string, Socket>();
+
+export function isRelaySocket(socket: Socket) {
+  return relaySockets.has(socket.localPort + '/' + socket.remotePort);
+}
+
 export function acceptRelay(request: IncomingMessage, socket: Duplex, head: Buffer) {
   if (!pending.size || request.headers.origin || head.length) return socket.destroy();
   upgrades.handleUpgrade(request, socket, head, ws => {
@@ -45,7 +53,15 @@ export function acceptRelay(request: IncomingMessage, socket: Duplex, head: Buff
       const port = pending.get(ticket);
       if (!port) return ws.terminate();
       pending.delete(ticket);
-      bridge(ws, connect(port, '127.0.0.1'));
+      const local = connect(port, '127.0.0.1');
+      local.once('connect', () => {
+        const key = port + '/' + local.localPort;
+        relaySockets.set(key, local);
+        local.once('close', () => {
+          if (relaySockets.get(key) === local) relaySockets.delete(key);
+        });
+      });
+      bridge(ws, local);
     });
   });
 }

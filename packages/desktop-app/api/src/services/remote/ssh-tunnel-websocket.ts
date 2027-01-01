@@ -1,5 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
+import { observePeerStream } from './peer-stream-status';
+import { isRelaySocket } from './peer-stream-relay';
 import { privateStreamFrames } from './private-stream-frames';
 import { createWebSocketStream, WebSocketServer } from 'ws';
 import { container } from 'tsyringe';
@@ -48,6 +50,7 @@ export async function handlePrivateSshUpgrade(request: IncomingMessage, socket: 
     try {
       server.handleUpgrade(request, socket, head, ws => {
         upgraded = true;
+        observePeerStream(ws, isRelaySocket(request.socket) ? 'relay' : 'direct');
         let stopped = false;
         const stop = (cause: NonNullable<Parameters<typeof owned.close>[0]>) => {
           if (stopped) return; stopped = true;

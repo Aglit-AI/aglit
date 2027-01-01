@@ -73,6 +73,7 @@ import * as url from 'url';
 import { promisify } from 'util';
 import { getRemoteInfraConfig, resetRemoteInfraConfigCache } from '../api/src/config/remote-config';
 import { getDesktopBuildInfo, getDesktopBuildInfoSummary } from '../api/src/build-info';
+import { peerStreamCounts } from '../api/src/services/remote/peer-stream-status';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
 import {
   dispatchWebRtcInput,
@@ -5490,7 +5491,17 @@ const refreshComputerUseTrayMenu = () => {
       return undefined;
     });
     if (statusTray !== tray) return;
+    const media = process.platform === 'darwin' ? await readRemoteDesktopMediaTransport() : undefined;
+    if (statusTray !== tray) return;
     const actions = {
+      connections: media && {
+        files: peerStreamCounts(),
+        desktop: { direct: media.direct, relay: media.turn, unknown: media.unknown,
+          negotiating: media.negotiating, available: media.status === 'observed' },
+      },
+      openLocalNetworkSettings: () => run(async () => {
+        if (!await openSetupPermissionSettings('local-network')) throw Error('Settings unavailable');
+      }, 'Open System Settings → Privacy & Security → Local Network.'),
       openConsole: () => run(() => control({ action: 'open-web', environment: environment ?? 'production' }),
         'Could not open Console. Check your sign-in and Remote Control settings.'),
       finishSetup: () => run(() => openComputerUseSetupTerminal(environment ?? 'production'),

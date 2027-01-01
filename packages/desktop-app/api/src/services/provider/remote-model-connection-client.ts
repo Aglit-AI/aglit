@@ -18,6 +18,7 @@ import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/provide
 import { remoteRequestProofData } from '@aglit-ai/crypto/request-proof';
 import type { PeerRoute } from '../remote/peer-stream-network';
 import { dialRelay } from '../remote/peer-stream-relay';
+import { observePeerStream } from '../remote/peer-stream-status';
 import { selectPeerStream } from '../remote/peer-stream-client';
 import { connectPrivateSshStream } from '../remote/private-ssh-stream';
 import { prepareNativeRuntimeOperation } from '../devices/native-runtime-operation';
@@ -582,9 +583,12 @@ export async function preparePrivateSshWebSocket(deps: Parameters<typeof request
   url.searchParams.set('_v', '2'); url.searchParams.set('_ts', timestamp); url.searchParams.set('_nonce', nonce);
   url.searchParams.set('_sig', sign('RSA-SHA256', Buffer.from(data), client.signing.privateKey).toString('base64'));
   url.protocol = 'wss:';
-  return { url: url.href, certificate: peer.certificate, headers: { 'X-Aglit-Remote-Session': client.auth.sessionToken } };
+  return { relayed: peer.relayed, url: url.href, certificate: peer.certificate, headers: { 'X-Aglit-Remote-Session': client.auth.sessionToken } };
 }
 
 export async function openPrivateSshWebSocket(deps: Parameters<typeof requestPrivateDevice>[0], tunnelId: string, secret: string, peerRoute?: PeerRoute) {
-  return connectPrivateSshStream(await preparePrivateSshWebSocket(deps, tunnelId, secret, peerRoute));
+  const request = await preparePrivateSshWebSocket(deps, tunnelId, secret, peerRoute);
+  const connection = await connectPrivateSshStream(request);
+  observePeerStream(connection.socket, request.relayed ? 'relay' : 'direct');
+  return connection;
 }
