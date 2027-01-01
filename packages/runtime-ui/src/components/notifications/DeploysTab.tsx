@@ -83,7 +83,7 @@ function useDeployProjects(live = true, observeOnly = false) {
   // is independent, so the inventory below still checks every computer.
   const sources = memberView ? computers : computers.filter(isSource);
   const catalogs = useQueries({ queries: sources.map(computer => ({
-    queryKey: ['deploys-projects', identity.key, account, computer.deviceId, computer.employeeId, memberView],
+    queryKey: ['deploys-projects', identity.key, account, computer.deviceId, computer.employeeId, memberView, observeOnly],
     enabled, staleTime: 60_000, retry: false,
     refetchInterval: retryFailedCatalog,
     queryFn: async (): Promise<Project[]> => {
@@ -91,6 +91,10 @@ function useDeployProjects(live = true, observeOnly = false) {
         'Load projects for Releases', hidden(computer));
       const data = result.data as { team_projects?: unknown; sync_unavailable?: boolean } | undefined;
       if (!result.success || result.isError || result.deferred || !Array.isArray(data?.team_projects) || data.sync_unavailable) {
+        // Watch-only roles cannot enumerate projects. An explicit role denial
+        // clears this computer's cached notices without scheduling outage retries.
+        if (observeOnly && memberView && result.httpStatus === 403 &&
+          (result.code === 'team_role_forbidden' || result.error === 'team_role_forbidden')) return [];
         const reason = result.error || (data?.sync_unavailable ? 'Project sync is unavailable' : 'Project catalog unavailable');
         console.warn('[releases] Project catalog unavailable', { reason, status: result.httpStatus, code: result.code,
           deviceId: computer.deviceId, employeeId: computer.employeeId, memberView });

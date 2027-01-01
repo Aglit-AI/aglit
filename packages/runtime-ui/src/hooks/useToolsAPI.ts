@@ -540,8 +540,12 @@ async function executeToolUntimed<
       : toolErrorMessage(error);
     const httpStatus = error instanceof Error && 'status' in error && typeof error.status === 'number'
       ? error.status : undefined;
-    const code = error instanceof Error && 'code' in error && typeof error.code === 'string'
-      ? error.code : undefined;
+    const body = error instanceof Error && 'body' in error ? error.body : null;
+    const roleDenied = httpStatus === 403 && body && typeof body === 'object' &&
+      'error' in body && body.error === 'team_role_forbidden';
+    const code = roleDenied ? 'team_role_forbidden'
+      : error instanceof Error && 'code' in error && typeof error.code === 'string'
+        ? error.code : undefined;
     return {
       success: false,
       error: userFacingToolError(message),
