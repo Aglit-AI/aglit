@@ -95,7 +95,8 @@ export class FolderSyncService {
       const pending = records.filter(record =>
         record.scope.ownerId === scope.ownerId && record.scope.deviceId === scope.deviceId &&
         record.scope.employeeId === scope.employeeId && record.folder.enabled &&
-        this.mounts.supports(record) && (process.platform === 'win32' || !this.mounts.isOpen(record)) && !this.mounts.status(record).failure);
+        this.mounts.supports(record) && (process.platform === 'win32' || !this.mounts.isOpen(record)) &&
+        (!this.mounts.status(record).failure || this.mounts.retryNetworkFailure(record)));
       // Revalidate Windows mappings in place. A connected worker can outlive a broken link.
       // open() resolves once mounted; do not hold this pass while a slow share connects.
       for (const record of pending) {
