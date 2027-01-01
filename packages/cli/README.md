@@ -1328,6 +1328,37 @@ commands.
 
 ### Tasks
 
+#### Assign a task to the team
+
+Omit `--employee` or pass `--employee any` to let Aglit choose one eligible
+employee on the enrolled team, including this computer. Use an exact employee
+ID to pin work that depends on a particular computer, account or local file.
+Older CLIs that lack `tasks create --dry-run` default to this computer.
+
+```sh
+# Inspect the team and preview the choice without saving a task.
+aglit employees list --capacity --json
+aglit tasks create --name "Review the release" --file task.md --dry-run --json
+
+# Submit once. The employee is chosen again using current capacity.
+aglit tasks create --name "Review the release" --file task.md --status active --json
+```
+
+The JSON result includes `selected` (employee ID) and `assignment` (`any` or
+`pinned`). A preview reserves no capacity. Automatic selection checks recent
+load and queue measurements, prefers employees with room in the requested
+employee group, and skips unavailable or pressured computers. If nobody
+qualifies, no task is created. If submission times out, check
+`aglit tasks list --employee EMPLOYEE_ID --json` before submitting again.
+
+The selected employee owns the task, including drafts. It can wait for a
+concurrency slot there. For project-specific eligibility and output
+reservations, use `tasks place`. To defer selection until a batch dispatches,
+use `tasks queue` and omit each row's `owner`. Ordinary creation does not
+verify that a particular project is mounted.
+
+#### Pin and manage tasks
+
 ```sh
 aglit tasks create --employee EMPLOYEE_ID --name "Review the release" --file task.md
 aglit tasks list --employee EMPLOYEE_ID --status active --limit 20 --json
@@ -1345,7 +1376,7 @@ aglit tasks assign TASK_ID --employee EMPLOYEE_ID --team-concurrency-id world-ar
 aglit tasks assign TASK_ID --employee EMPLOYEE_ID --clear-team-concurrency --clear-employee-concurrency
 ```
 
-Tasks default to this computer. Create a draft with `--name` and one of
+Create a draft with `--name` and one of
 `--message` or `--file`. Pass `--status active` to create an active
 task. Creating an employee task uses the enrolled device and the app’s
 delegation checks. Use `--search` to filter and pass the returned `--cursor`
@@ -1429,6 +1460,8 @@ aglit tasks list --team-concurrency-id world-artists --limit 50 --json
 aglit tasks list --employee EMPLOYEE_ID --employee-concurrency-id buildings --json
 aglit tasks list --team-concurrency-id world-artists --employee-concurrency-id buildings --json
 ```
+
+#### Place one project task
 
 Run `aglit employees list --capacity --json` and inspect `workers` for the combined local and teammate inventory. On the registered project source computer, preview a single new assignment with `aglit tasks place --file plan.json --json`. Use real IDs and existing groups in the plan.
 

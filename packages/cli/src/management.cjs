@@ -28,7 +28,7 @@ const options = {
   'chats-send':['qa-window','hints','hints-file','employee','chat','message','file','request-id','source-session','provider','model','connection','account','reasoning-effort','json'],
   'tasks-queue':['name','team-concurrency-id','employee-concurrency-id','expected-updated-at','status','task','chat','run','file','source-session','cursor','search','json'],
   'tasks-place':['on-complete','on-complete-file','hints','hints-file','file','status','source-session','json'],
-  'tasks-create':['on-complete','on-complete-file','hints','hints-file','employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
+  'tasks-create':['dry-run','on-complete','on-complete-file','hints','hints-file','employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
   'tasks-park':['employee','source-session','team-concurrency-id','dry-run','json'],
   'tasks-cancel':['employee','source-session','team-concurrency-id','reason','dry-run','json'],
@@ -1167,12 +1167,18 @@ async function managementCommand(configPath, control, command, argument, values,
     const args = {action:'create',name:values.name,description,status:values.status || 'draft',
       ...(onComplete ? {onComplete} : {}),
       ...(hints ? {hints} : {}), ...concurrencyFields(values)};
-    if (target === employee) {
-      if (sessionId) await ensureSourceSession('CLI task creation');
-      return call('p1_task',args,45);
+    const automatic = values.employee === undefined || values.employee === 'any';
+    const selected = automatic ? id(await require('./task-placement.cjs').chooseTaskOwner(call,args),'employee') : target;
+    const placement = {selected,assignment:automatic ? 'any' : 'pinned'};
+    if (values['dry-run']) return {...placement,dryRun:true};
+    if (sessionId || selected !== employee) await ensureSourceSession('CLI task creation');
+    try {
+      const result = selected === employee ? await call('p1_task',args,45)
+        : await call('p1_employee',{...args,employee_id:selected,delegation_message:description},60);
+      return {...result,...placement};
+    } catch (error) {
+      throw Error('Check tasks list --employee '+selected+' before retrying. '+error.message);
     }
-    await ensureSourceSession('CLI task creation');
-    return call('p1_employee',{...args,employee_id:target,delegation_message:description},60);
   }
   if (command === 'devices-list') return call('p1_employee', {action:'list_devices',employee_id:target});
   if (command === 'employees-list') {
@@ -1597,7 +1603,8 @@ function format(command,value) {
       task.description ? 'Description: '+clean(task.description) : '',value.chatLink ? 'Chat: '+clean(value.chatLink) : ''].filter(Boolean)
       : ['Task unavailable.'];
   } else if (command === 'soul-set') lines = ['Saved soul for '+clean(value.employeeId)+' ('+value.characters+' characters).'];
-  else if (command === 'tasks-create') lines = ['Task: '+clean(value.task?.ticketId || value.taskId),
+  else if (command === 'tasks-create' && value.dryRun) lines = ['Preview only. No task created.', 'Employee: '+clean(value.selected)];
+  else if (command === 'tasks-create') lines = [...(value.selected ? ['Employee: '+clean(value.selected)] : []),'Task: '+clean(value.task?.ticketId || value.taskId),
     'Name: '+clean(value.task?.name),'Status: '+clean(value.task?.status),
     ...(value.task?.status === 'active' && !value.task.chatSessionId
       ? ['Saved; startup not confirmed. If the task stays idle, open the task in Aglit and choose Run.']

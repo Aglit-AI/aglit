@@ -23,7 +23,7 @@ function documentationHelp(section, { optional = false } = {}) {
     } else if (inCode) {
       lines.push('  ' + line);
     } else {
-      lines.push(line.replace(/^#{1,3} /, '')
+      lines.push(line.replace(/^#{1,6} /, '')
         .replace(/`([^`]+)`/g, '$1')
         .replace(/\*\*([^*]+)\*\*/g, '$1')
         .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)'));
