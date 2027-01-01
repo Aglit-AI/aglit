@@ -32,14 +32,28 @@ export function buildPendingTodoFollowUp(input: {
     .map(todo => `- [${todo.status}] ${clip(todo.content || todo.id, 200)}`);
   if (input.todos.length > listed.length) listed.push(`- …and ${input.todos.length - listed.length} more`);
   const blocker = input.blocker?.trim();
-  return [
+  const summary = [
     input.failure
       ? `Hint: Your last turn failed (${clip(input.failure, 240)}) and these todos are still open:`
       : 'Hint: Your turn ended with these todos still open:',
     ...listed,
-    blocker
-      ? `Recorded blocker: ${clip(blocker, 500)}`
-      : 'No blocker is recorded on this task.',
+  ];
+  if (blocker) {
+    return [
+      ...summary,
+      `Recorded blocker — ${clip(blocker, 500)}`,
+      'Continue independent work. Complete verified todos with evidence. Keep blocked work open.',
+      'Retry only with new evidence or a concrete recovery step. Skip repeated checks and status recaps.',
+      'For denied writes, privately preserve the draft and record the device, relative path, operation and exact error without secrets. Respect permissions.',
+      ...(input.canScheduleWait
+        ? ['Use p1_system wait with until only for a known recovery event. Avoid speculative timers.']
+        : []),
+      'If nothing can advance, state the resume condition once and stop. Ask only for an essential human action.',
+    ].join('\n');
+  }
+  return [
+    ...summary,
+    'No blocker is recorded on this task.',
     'Continue with the first applicable step:',
     '1. Do the next concrete step on one of these todos now, then mark it done or update it with what changed. ' +
       'Unblock yourself first: resolve credentials and sign-ins through the managed-device credential lookup in the standing policies, ' +
@@ -57,7 +71,7 @@ export function buildPendingTodoFollowUp(input: {
       'call request_user_input once with every such step batched into one concrete ask. ' +
       'Never ask the user for work you are allowed to do yourself.',
     'Before ending, report Done (actual checks and evidence), Left (remaining work and the observed blocker), and Needed from you (one human-only action, or None). Do not present planned or unverified work as done.',
-    'Re-check the recorded blocker before acting on it; it may have cleared. If the work is already done or covered by another chat or commit, verify that and complete the todo with evidence. ' +
+    'If the work is already done or covered by another chat or commit, verify that and complete the todo with evidence. ' +
       'Routine operational choices are yours: use an idle team device without asking, accept a newer passing run as recovery evidence, and verify in Dev before Staging. ' +
       'Never weaken end-to-end encryption, pairing or revocation checks to get unblocked. ' +
       'Keep blocked todos open; cancel one only if it was abandoned or is impossible. Ending with only a description of the blocker counts as stuck, and so does ending with work left and nothing needed from you.',
