@@ -13,6 +13,6 @@ export async function connectPrivateSshStream({ url, headers, certificate }: Pri
   socket.on('error', () => { /* Handshake failure is handled below. */ });
   try { await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); }); }
   catch (error) { stream.destroy(); socket.terminate(); throw error; }
-  console.info('[SshTunnel] Verified device stream connected', 'wireguard');
+  console.info('[SshTunnel] Verified device stream connected', 'pinned TLS');
   return { socket, stream };
 }

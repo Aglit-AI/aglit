@@ -9,7 +9,7 @@ import { teamExtension } from '../team-extension';
 import { currentSharedDeviceTeam } from './team-device-access';
 
 export function isProjectTunnelRequest({ pathname, searchParams }: URL): boolean {
-  return (pathname === '/remote-access/api/ssh/open' || pathname === '/remote-access/api/ssh/close') &&
+  return (pathname === '/remote-access/api/ssh/open' || pathname === '/remote-access/api/ssh/close' || pathname === '/remote-access/api/peer/transport') &&
     searchParams.getAll('projectOnly').length === 1 && searchParams.get('projectOnly') === '1';
 }
 
@@ -48,12 +48,15 @@ export async function permitsSignedPeerRequest(
   const agentToolEmployee = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/.exec(url.pathname)?.[1];
   const reassignment = url.pathname === '/remote-access/api/models/task-reassignments';
   const employeeRoute = agentList || Boolean(agentToolEmployee) || reassignment;
+  const relay = url.pathname === '/remote-access/api/peer/transport';
+  if (relay && (env.ENVIRONMENT !== 'staging' || url.hostname !== 'staging.aglit.ai' ||
+      request.headers.get('upgrade')?.toLowerCase() !== 'websocket')) return deny('relay_shape');
   const projectTunnel = isProjectTunnelRequest(url);
   // A controller can initiate a private owner shell without hosting one.
   // Keep owner shell coordination separate from shared project permissions.
   const ownerTunnel = !query.has('projectOnly') && (
-    url.pathname === '/remote-access/api/ssh/open' || url.pathname === '/remote-access/api/ssh/close');
-  if (ownerTunnel && (request.headers.get('x-aglit-encrypted') !== '1' ||
+    relay || url.pathname === '/remote-access/api/ssh/open' || url.pathname === '/remote-access/api/ssh/close');
+  if (ownerTunnel && !relay && (request.headers.get('x-aglit-encrypted') !== '1' ||
       request.headers.get('content-type') !== 'application/json')) return deny('owner_ssh_shape');
 
   try {
@@ -64,7 +67,7 @@ export async function permitsSignedPeerRequest(
     const timestamp = request.headers.get('x-aglit-request-timestamp');
     const nonce = request.headers.get('x-aglit-request-nonce');
     const signature = request.headers.get('x-aglit-request-signature');
-    const sessionToken = request.headers.get(bootstrap ? 'x-aglit-bootstrap-nonce' : 'x-aglit-remote-session');
+    const sessionToken = relay ? nonce : request.headers.get(bootstrap ? 'x-aglit-bootstrap-nonce' : 'x-aglit-remote-session');
     if (version !== '2' || !timestamp || !nonce || !signature || !sessionToken) return deny('proof_missing');
     if (bootstrap && nonce !== sessionToken) return deny('bootstrap_nonce');
     requestProofExpiry(timestamp);
@@ -79,8 +82,8 @@ export async function permitsSignedPeerRequest(
       (bootstrap || providerSync || employeeRoute || catalog || projectTunnel);
     if (target.ownerUserId !== ownerId && !teammate) return deny('target_other_account');
     if ((!bootstrap && !catalog && !providerSync && !projectTunnel && !ownerTunnel && !employeeRoute) ||
-        request.method !== (agentList ? 'GET' : 'POST') ||
-        request.headers.has('upgrade') ||
+        request.method !== (agentList || relay ? 'GET' : 'POST') ||
+        (!relay && request.headers.has('upgrade')) ||
         query.get('deviceId') !== targetId ||
         (bootstrap && request.headers.get('x-aglit-bootstrap-version') !== '2')) return deny('route_or_method');
     const keys = ['deviceId', ...(projectTunnel ? ['projectOnly'] : []), ...(agentToolEmployee ? ['employeeId'] : [])];
@@ -93,7 +96,7 @@ export async function permitsSignedPeerRequest(
       : currentSharedDeviceTeam(env, source, target, refused)))
       return deny(teamRefusal);
     let body = {};
-    if (agentList) {
+    if (agentList || relay) {
       if (request.body) return deny('body_unexpected');
     } else {
       const reader = request.clone().body?.getReader();

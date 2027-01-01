@@ -17,6 +17,7 @@ import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import type { RegisteredModelEndpoint } from '@aglit-ai/runtime-api/node/providers/model-connection-store';
 import { remoteRequestProofData } from '@aglit-ai/crypto/request-proof';
 import type { PeerRoute } from '../remote/peer-stream-network';
+import { dialRelay } from '../remote/peer-stream-relay';
 import { selectPeerStream } from '../remote/peer-stream-client';
 import { connectPrivateSshStream } from '../remote/private-ssh-stream';
 import { prepareNativeRuntimeOperation } from '../devices/native-runtime-operation';
@@ -558,7 +559,21 @@ export async function preparePrivateSshWebSocket(deps: Parameters<typeof request
   const client = clients.get(privateDeviceClientKey(origin, deps.endpoint, Boolean(recovery ?? approved)));
   const identity = await readRemoteDeviceIdentity(PathManager.getUserDataPath());
   if (!client?.auth || currentScope !== JSON.stringify([owner.ownerId, owner.email, owner.sessionId ?? '', identity.fingerprint])) throw Error('Verify and prepare the SSH endpoint first');
-  const peer = await selectPeerStream(peerRoute,secret);
+  const peer = await selectPeerStream(peerRoute, secret, origin.origin === 'https://staging.aglit.ai'
+    ? ticket => dialRelay(origin, deps.endpoint.device_id, ticket, !!deps.nativeDeviceOnly, async path => {
+      const nonce = randomUUID(), timestamp = String(Date.now());
+      const data = await remoteRequestProofData({}, nonce, {version:'2', timestamp, method:'GET', path, sessionToken:nonce});
+      return {
+        'x-aglit-request-version': '2',
+        'x-aglit-request-nonce': nonce,
+        'x-aglit-request-timestamp': timestamp,
+        'x-aglit-request-signature': sign('RSA-SHA256', Buffer.from(data), client.signing.privateKey).toString('base64'),
+        ...Object.fromEntries(new Headers(createBearerAuthHeaders(owner.token)).entries()),
+        'x-aglit-user-email': owner.email,
+        'x-aglit-client-instance': client.clientId,
+      };
+      })
+    : undefined);
   const url = new URL('/remote-access/api' + buildRuntimeApiPath('streamSshTunnel', {}), peer.origin);
   url.searchParams.set('deviceId', deps.endpoint.device_id); url.searchParams.set('tunnel_id', tunnelId);
   if (deps.nativeDeviceOnly) url.searchParams.set('projectOnly', '1');

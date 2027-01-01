@@ -4,7 +4,7 @@ import path from 'node:path';
 import { networkInterfaces } from 'node:os';
 
 export type PeerAddress = { address: string; port: number };
-export type PeerRoute = { certificate: string; endpoints: PeerAddress[]; publicKey: string };
+export type PeerRoute = { relayTicket?: string; certificate: string; endpoints: PeerAddress[]; publicKey: string };
 
 export function streamKey() {
   const {privateKey} = generateKeyPairSync('x25519');

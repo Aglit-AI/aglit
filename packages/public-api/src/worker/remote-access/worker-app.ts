@@ -1212,10 +1212,15 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
   authorize: async (c, inputs, principal) => {
     const empty = { deviceId: null, workspaceId: null, selectedDevice: null, selectedRecord: null, visibleDevices: [], allowedDeviceIds: [] };
     const env = getRemoteEnv(c);
-    // SSH and project bytes never traverse the account gateway, including for old clients.
+    // Never accept a bare SSH upgrade, including from older clients.
     if (isPrivateSshStream(inputs.pathname)) return c.json({error:'direct_stream_required'}, 410);
     if (isRetiredFolderExchange(inputs.pathname)) return c.json({error:'file_replication_retired'}, 410);
-    const ownerOnlySsh = isPrivateSshOperation(inputs.pathname);
+    const peerRelay = inputs.pathname === '/remote-access/api/peer/transport';
+    if (peerRelay && (env.ENVIRONMENT !== 'staging' || principal.kind !== 'human' ||
+        !principal.sessionComputerId || inputs.target.deviceSource !== 'query' ||
+        !inputs.target.deviceId || remoteDeviceIdsMatch(principal.sessionComputerId, inputs.target.deviceId)))
+      return c.json({error:'signed_peer_required'}, 403);
+    const ownerOnlySsh = peerRelay || isPrivateSshOperation(inputs.pathname);
     const projectRequest = ownerOnlySsh && isProjectTunnelRequest(new URL(c.req.url));
     let hostedControl = false;
     if (ownerOnlySsh) {
@@ -1224,9 +1229,9 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       try {
         privateTransport = permitsPrivateSshTransport(env, targetId || '');
         // An explicit target must pass authorizeDevice below, even for the computer's owner.
-        // Only the signed open/close messages may use hosted coordination.
+        // Staging also permits a signed carrier for the pinned TLS connection.
         // A shell additionally requires the same owner on both enrolled endpoints.
-        const sshControl = /^\/remote-access\/api\/ssh\/(open|close)$/.test(inputs.pathname);
+        const sshControl = peerRelay || /^\/remote-access\/api\/ssh\/(open|close)$/.test(inputs.pathname);
         hostedControl = sshControl && !!targetId && inputs.target.deviceSource === 'query' &&
           inputs.claims.deviceIds.length === 1 && inputs.claims.deviceIds[0] === targetId &&
           usesHostedPeerControl(env, targetId);
@@ -3063,7 +3068,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     if (isPrivateSshStream(forwardedPath) || isPrivateSshStream(url.pathname))
       return c.json({error:'direct_stream_required'}, 410);
     // Validate WebSocket path against allowlist
-    if (!isAllowedWebSocketPath(forwardedPath) && !isAllowedWebSocketPath(url.pathname)) {
+    const stagingPeerRelay = env.ENVIRONMENT === 'staging' && url.hostname === 'staging.aglit.ai' &&
+      url.pathname === '/remote-access/api/peer/transport' &&
+      (forwardedPath === '/peer/transport' || forwardedPath === url.pathname) &&
+      !!requestedDeviceId && !!authenticatedUser?.email;
+    if (!stagingPeerRelay && !isAllowedWebSocketPath(forwardedPath) && !isAllowedWebSocketPath(url.pathname)) {
       console.warn(
         `[RemoteChatProxy] 🚫 Rejecting WebSocket: path not in allowlist: ${forwardedPath} (original: ${url.pathname})`
       );
