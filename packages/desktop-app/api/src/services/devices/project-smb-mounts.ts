@@ -54,6 +54,12 @@ export async function canReadProjectDirectory(directory: string): Promise<boolea
   }
 }
 
+// Use the same transient failures for immediate Windows recovery and the
+// maintenance pass after that short retry window expires.
+const windowsRetryableFailures = ['Project stream disconnected', 'Project volume is unavailable',
+  'Windows could not connect the encrypted project share (Windows error 53)',
+  'Windows SMB mapping timed out', 'Windows project connection timed out'];
+
 export class ProjectSmbMounts {
   private mounts = new Map<string, Mount>();
   private failures = new Map<string, Challenge>();
@@ -104,7 +110,9 @@ export class ProjectSmbMounts {
     const { scope, folder } = record;
     const source = folder.source;
     if (!source?.identity_fingerprint || !source.device_id ||
-        (reason !== undefined && !/^(?:fetch failed$|The operation was aborted due to timeout$|Direct WireGuard connection unavailable[. (]|Windows project connection timed out$|Project stream disconnected$)/.test(reason))) return;
+        (reason !== undefined &&
+          !(process.platform === 'win32' && windowsRetryableFailures.includes(reason)) &&
+          !/^(?:fetch failed$|The operation was aborted due to timeout$|Direct WireGuard connection unavailable[. (]|Windows project connection timed out$|Project stream disconnected$)/.test(reason))) return;
     return createHash('sha256').update(JSON.stringify([scope.ownerId, scope.employeeId, scope.deviceId, folder.team_id,
       source.device_id, source.employee_id, source.identity_fingerprint])).digest('hex');
   }
@@ -357,9 +365,7 @@ export class ProjectSmbMounts {
                 const failure = this.failures.get(key);
                 const cause = error instanceof Error ? (error as Error & { cause?: unknown }).cause : undefined;
                 if (!failure || failure.requiresPairing || failure.challengeId || !(cause instanceof Error) ||
-                    !['Project stream disconnected', 'Project volume is unavailable',
-                      'Windows could not connect the encrypted project share (Windows error 53)',
-                      'Windows SMB mapping timed out', 'Windows project connection timed out'].includes(cause.message))
+                    !windowsRetryableFailures.includes(cause.message))
                   throw error;
                 delay = Math.max(0, failure.until - Date.now()) + 250 + Math.floor(Math.random() * 750);
                 if (attempt === 2 || Date.now() + delay >= deadline) throw error;
