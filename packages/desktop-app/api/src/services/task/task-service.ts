@@ -4000,13 +4000,19 @@ export class TaskService {
       updateRecord.requestedByEmail === undefined
         ? toTrimmedString((existing as Record<string, unknown>).requestedByEmail)?.toLowerCase()
         : toTrimmedString(updateRecord.requestedByEmail)?.toLowerCase();
-    const allowedNotificationRecipientEmails = resolveAllowedNotificationRecipientEmails({
-      requestedByEmail,
-      allowedNotificationRecipientEmails:
-        updateRecord.allowedNotificationRecipientEmails === undefined
-          ? (existing as Record<string, unknown>).allowedNotificationRecipientEmails
-          : updateRecord.allowedNotificationRecipientEmails,
-    });
+    // Owner chats can pass on participants without a remote requester.
+    // Preserve the stored audience on scheduling writes. Validate explicit edits.
+    const storedRecipients = (existing as Record<string, unknown>).allowedNotificationRecipientEmails;
+    const allowedNotificationRecipientEmails =
+      !requestedByEmail && updateRecord.requestedByEmail === undefined &&
+      updateRecord.allowedNotificationRecipientEmails === undefined
+        ? normalizeNotificationRecipientEmails(storedRecipients)
+        : resolveAllowedNotificationRecipientEmails({
+            requestedByEmail,
+            allowedNotificationRecipientEmails: updateRecord.allowedNotificationRecipientEmails === undefined
+              ? storedRecipients
+              : updateRecord.allowedNotificationRecipientEmails,
+          });
     const priority =
       updateRecord.priority === undefined
         ? toOptionalTaskPriority((existing as Record<string, unknown>).priority)
