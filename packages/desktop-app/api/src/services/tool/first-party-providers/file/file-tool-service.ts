@@ -401,9 +401,53 @@ export async function ensureSessionReadLink(params: {
   return { sessionReadPath: linkPath, linkType: 'copy' };
 }
 
+async function checkProjectMount(paths: Iterable<string>, stats?: fs.Stats): Promise<void> {
+  // A local file created under an empty mount point can resolve successfully.
+  // Never report that detached copy as a shared project read or update.
+  if (process.platform === 'darwin') {
+    const base = path.join(os.homedir(), '.aglit-ai', 'project-mounts');
+    for (const file of paths) {
+      const [profile, share] = path.relative(base, file).split(path.sep);
+      if (!/^[a-f0-9]{12}$/.test(profile) || !share?.startsWith('aglit-smb-') || share.includes('.')) continue;
+      const parent = path.join(base, profile);
+      const root = await fs.promises.stat(path.join(parent, share));
+      if (root.dev === (await fs.promises.stat(parent)).dev || (stats && stats.dev !== root.dev))
+        throw new Error('Project share disconnected during file inspection. Wait for it to reconnect.');
+    }
+  }
+}
+
 export async function ensureParentDirectoryExists(targetPath: string): Promise<void> {
-  const parentDir = path.dirname(targetPath);
-  await getCodexNativeIoService().createDirectory(parentDir);
+  const parent = path.dirname(targetPath);
+  const resolved = canonicalizeFileAccessPath(parent);
+  const paths = new Set([parent, resolved]);
+  // An SMB peer may permit creating files but deny a redundant mkdir.
+  // Never create a local directory under a detached project share.
+  const existing = await fs.promises.stat(parent).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  await checkProjectMount(paths, existing);
+  if (existing) {
+    if (!existing.isDirectory()) throw new Error('File parent is not a directory.');
+    return;
+  }
+  try {
+    await getCodexNativeIoService().createDirectory(parent);
+  } catch (error) {
+    // Another writer may have created the same parent. Never replay a file write.
+    const created = await fs.promises.lstat(parent).catch(() => undefined);
+    if (!created?.isDirectory()) {
+      throw new Error('Could not create parent directory before writing file. ' +
+        (error instanceof Error ? error.message : String(error)));
+    }
+  }
+  if (canonicalizeFileAccessPath(parent) !== resolved) {
+    throw new Error('File parent changed during directory creation.');
+  }
+  const created = await fs.promises.stat(parent);
+  if (!created.isDirectory()) throw new Error('File parent is not a directory.');
+  await checkProjectMount(paths, created);
 }
 
 // Resolve the nearest existing ancestor so a symlink cannot escape a granted root,
@@ -505,19 +549,7 @@ export async function statAuthorizedExistingFile(
     }
   }
   const stats = await fs.promises.stat(target);
-  // A local file created under an empty mount point can resolve successfully.
-  // Never report that detached copy as a shared project read or update.
-  if (process.platform === 'darwin') {
-    const base = path.join(os.homedir(), '.aglit-ai', 'project-mounts');
-    for (const file of new Set([absolutePath, target])) {
-      const [profile, share] = path.relative(base, file).split(path.sep);
-      if (!/^[a-f0-9]{12}$/.test(profile) || !share?.startsWith('aglit-smb-') || share.includes('.')) continue;
-      const parent = path.join(base, profile);
-      const root = await fs.promises.stat(path.join(parent, share));
-      if (root.dev === (await fs.promises.stat(parent)).dev || stats.dev !== root.dev)
-        throw new Error('Project share disconnected during file inspection. Wait for it to reconnect.');
-    }
-  }
+  await checkProjectMount(new Set([absolutePath, target]), stats);
   if (await resolveExistingPath(absolutePath) !== target) throw new Error('File changed during inspection');
   for (const { kind, session, grants, current } of scopes) {
     const latest = fileAccessScope(kind, terminalService, windowId);
