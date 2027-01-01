@@ -355,6 +355,7 @@ class BrowserBackend {
     this.fileChoosersById = new Map();
     this.fileChooserWaitersByTabId = new Map();
     this.nextCursorMoveSequence = 1;
+    this.pendingQAPlacements = new Map();
     this.tabLifecycleQueue = Promise.resolve();
     // A new service worker starts with a new native host, so no earlier
     // session has a live connection until its owner sends another request.
@@ -407,15 +408,8 @@ class BrowserBackend {
   }
 
   async #createQAWindow(sessionId) {
-    // One QA surface per connected profile, including across worker suspension.
-    const key = "aglitQAWindowTab";
-    const previous = (await chrome.storage.session.get(key))[key];
-    if (typeof previous === "number") {
-      const existing = await chrome.tabs.get(previous).catch(error => {
-        if (!/No tab with id/i.test(error.message)) throw error;
-      });
-      if (existing) throw new Error("QA window already reserved. Close the original session tab first.");
-    }
+    // Each dedicated session owns its own window via its Chrome tab group.
+    // Other sessions in this profile may be verifying a different page.
     const state = await this.store.getSession(sessionId);
     // Grouping into another window could move the guest into a user's workspace.
     if (typeof state.chromeGroupId === "number" &&
@@ -427,7 +421,6 @@ class BrowserBackend {
     const guest = win.tabs?.length === 1 && hasTabId(win.tabs[0]) ? win.tabs[0] : null;
     if (!guest) throw new Error("QA tab identity unavailable. Verify window cleanup before retrying.");
     try {
-      await chrome.storage.session.set({ [key]: guest.id });
       if (win.focused !== false || !guest.active) throw new Error("Unfocused QA window unavailable");
       state.chromeGroupId = null;
       await this.ensureSessionGroup(sessionId, guest, "agent");
@@ -436,10 +429,12 @@ class BrowserBackend {
       if (current.windowId !== win.id || !current.active || (await chrome.windows.get(win.id)).focused)
         throw new Error("QA window isolation changed");
       // Only this new window is eligible, and only during initial setup.
-      this.pendingQAPlacement = {
+      for (const [id, placement] of this.pendingQAPlacements)
+        if (placement.until < Date.now()) this.pendingQAPlacements.delete(id);
+      this.pendingQAPlacements.set(guest.id, {
         sessionId, tabId: guest.id, windowId: win.id, until: Date.now() + 15000,
         left: win.left, top: win.top, width: win.width, height: win.height
-      };
+      });
       return { ...toBrowserTab(current), isolatedQAWindow: true };
     } catch (error) {
       // Never close the window itself. Other tabs may have arrived since creation.
@@ -460,7 +455,7 @@ class BrowserBackend {
     if (!dedicated(win)) return;
     if (win.tabs[0].url === "about:blank" && /^https?:/.test(win.tabs[0].pendingUrl || "")) {
       // The initial check can run before the first real document exists.
-      if (!this.pendingQAPlacement) this.pendingQAPlacement = placement;
+      if (Date.now() <= until) this.pendingQAPlacements.set(tabId, placement);
       return;
     }
     if (!/^https?:/.test(win.tabs[0].url || "")) return;
@@ -739,6 +734,7 @@ class BrowserBackend {
     if (ids.length && chrome.tabs.ungroup)
       await chrome.tabs.ungroup(ids).catch(() => Promise.allSettled(ids.map((id) => chrome.tabs.ungroup(id))));
     for (const id of ids) this.cursorByTabId.delete(id);
+    for (const id of ids) this.pendingQAPlacements.delete(id);
     this.activeTabsBySession.delete(session.sessionId);
     await this.store.removeSession(session.sessionId);
     return {released:true};
@@ -909,6 +905,7 @@ class BrowserBackend {
     await this.requireSessionTab(params, "closeTab");
     const tabId = requireTabId(params, "closeTab");
     await chrome.tabs.remove(tabId);
+    this.pendingQAPlacements.delete(tabId);
     this.attachedTabs.delete(tabId);
     this.cursorByTabId.delete(tabId);
     return { tabId };
@@ -917,9 +914,9 @@ class BrowserBackend {
   async attach(params) {
     await this.requireSessionTab(params, "attach");
     const tabId = requireTabId(params, "attach");
-    const pending = this.pendingQAPlacement;
+    const pending = this.pendingQAPlacements.get(tabId);
     if (pending?.tabId === tabId && pending.sessionId === params.session_id) {
-      this.pendingQAPlacement = undefined;
+      this.pendingQAPlacements.delete(tabId);
       if (Date.now() <= pending.until) {
         // If screen geometry is unavailable, leave the original window alone.
         await this.#placeHiddenQA(pending).catch(() => {});
