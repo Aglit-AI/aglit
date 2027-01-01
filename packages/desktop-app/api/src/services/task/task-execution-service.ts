@@ -2871,7 +2871,9 @@ export class TaskExecutionService {
 
   private async reconcileRecoveredDurableRuns(): Promise<void> {
     const maintenanceStartedAt = Date.now();
-    this.dependencyBlockedDurableRunIds.clear();
+    // Keep the previous pass's blocked rows out of the priority fence while
+    // the new pass checks them. Clearing first races the concurrent due scan.
+    const blockedThisPass = new Set<string>();
     // Failed projections need a bounded reconciliation once per scheduler generation. Active
     // runs remain in every pass; repeatedly scanning every historical failure amplified SQLite
     // reads and debug-log writes every 30 seconds on long-lived workspaces.
@@ -3258,7 +3260,7 @@ export class TaskExecutionService {
               sessionId: run.sessionId,
               incompleteDependencyIds,
             });
-            this.dependencyBlockedDurableRunIds.add(run.id);
+            blockedThisPass.add(run.id);
             continue;
           }
         }
@@ -3423,6 +3425,10 @@ export class TaskExecutionService {
         );
         if (!claimed) {
           recoveryAdmission?.reservation.release();
+          // A group that denied this claim (including a paused, zero-limit
+          // group) cannot use the free provider slot. Retry in maintenance
+          // without preventing unrelated groups from starting in the meantime.
+          if (task && taskGroup(task)) blockedThisPass.add(run.id);
           continue;
         }
         // recoverExpired() deliberately clears provider_pid when it relinquishes an expired lease.
@@ -3536,6 +3542,7 @@ export class TaskExecutionService {
     // the new task can reserve capacity while recovery is resolving its persisted projection,
     // leaving the interrupted run waiting indefinitely despite an observed free slot.
     const remainingRuns = await this.listLocalRecoveryCandidates();
+    this.dependencyBlockedDurableRunIds = blockedThisPass;
     this.updateDurableRecoveryProjection(remainingRuns);
     appendTaskSchedulerDebugLog('durable_runtime.maintenance_finished', {
       candidateCount: runs.length,
@@ -3594,6 +3601,9 @@ export class TaskExecutionService {
           // and maintenance skips it. Counting it fenced every due task behind a row nothing
           // would ever start (Mike, EFTO-1036 waiting since 2026-12-07 held all retries).
           run.attempt > 0 &&
+          // A pending workspace probe has no provider to reserve. Maintenance
+          // still checks readiness and claims the original run when it can.
+          run.waitReason !== 'Waiting for sync' &&
           !this.dependencyBlockedDurableRunIds.has(run.id) &&
           !this.inactiveTaskDurableRunIds.has(run.id) &&
           this.getRecoveredProviderRetry(run.id, now).retryAt <= now
