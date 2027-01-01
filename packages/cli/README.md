@@ -1562,7 +1562,7 @@ Subsequent creates can omit the limit or repeat it. A conflicting limit is rejec
 
 A task can show `status: active` while its run shows `run_state: paused` with a capacity reason. The scheduler resumes it automatically. Avoid submitting a second copy. Group IDs control parallelism and do not deduplicate tasks or choose an assignee.
 
-Queued tasks and parked approvals do not consume slots. Approved work waits for capacity before continuing. A disconnected computer keeps its reservations until its scheduler reconnects and reconciles the run.
+Tasks queued for their first start do not consume slots. Once started, a run keeps its team and employee slots while waiting for approval or a requested user reply. Finishing the run frees those slots even if a notification remains unread. A disconnected computer keeps its reservations until its scheduler reconnects and reconciles the run.
 
 ### Chats
 

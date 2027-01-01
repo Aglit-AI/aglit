@@ -165,74 +165,23 @@ export function taskGroup(task: unknown): Group | undefined {
 // The elected device scheduler is the sole writer. A receipt survives a crash
 // between admission and local claim. Never infer completion from a disconnect.
 export class TaskSlots {
-  // The decision stays with the original authenticated approval resolver.
-  // Only suspend its caller while this exact run has released its slots.
+  // Keep the original permit throughout the decision. A late response must
+  // never authorize a different attempt or a run that has since stopped.
   static active?: TaskSlots;
-  private readonly approvalHolds = new Map<string, Promise<void>>();
 
   async duringApproval<T extends {status:string}>(sessionId: string, decision: Promise<T>, signal?: AbortSignal): Promise<T | {status:'aborted'}> {
     if (!this.held.size || signal?.aborted) return decision;
     const run = await this.runtime.getActiveBySessionId(sessionId);
     const receipt = run && this.held.get(run.id);
     if (!run || !receipt || run.sessionId !== sessionId) return decision;
-    let returned = this.approvalHolds.get(run.id);
-    if (!returned) {
-      // A failed release used to be forgotten for the entire approval wait:
-      // reconciliation deliberately skips running turns. Only retry the same
-      // idempotent permit, and drain its release before reacquiring below.
-      const settled = decision.then(() => true, () => true);
-      returned = (async () => {
-        for (const delay of [0, 1500, 4000]) {
-          if (delay) {
-            if (await Promise.race([settled, new Promise<boolean>(resolve => setTimeout(() => resolve(false), delay))])) return;
-            const current = await this.runtime.get(run.id);
-            if (signal?.aborted || this.held.get(run.id) !== receipt || !current ||
-                current.ownerId !== run.ownerId || current.attempt !== run.attempt ||
-                current.sessionId !== sessionId || !['running','starting'].includes(current.state)) return;
-          }
-          try {
-            await request(this.storage,receipt,{action:'release',permit:receipt.permit});
-          } catch (error) {
-            if (!/timeout|timed out|fetch failed|ECONNRESET|EAI_AGAIN|HTTP 50[0234]/i.test(String(error))) throw error;
-            continue;
-          }
-          this.blocked.clear();
-          this.wake();
-          return;
-        }
-        throw Error('Approval slot release timed out');
-      })().catch(() => console.warn('[TaskSlots] Approval release unconfirmed; rechecking before resume'));
-      this.approvalHolds.set(run.id,returned);
-    }
     const result = await decision;
-    await returned;
-    // Even a timed-out return may have committed. Confirm ownership before
-    // letting the already-authorized tool or the next model turn proceed.
-    while (!signal?.aborted && result.status !== 'aborted' && this.held.get(run.id) === receipt) {
-      const current = await this.runtime.get(run.id);
-      if (!current || current.sessionId !== sessionId || current.taskId !== run.taskId ||
-          current.ownerId !== run.ownerId || current.attempt !== run.attempt ||
-          !['running','starting'].includes(current.state)) break;
-      if (this.approvalHolds.get(run.id) !== returned) return result;
-      if (this.releasing.has(run.id) || this.claiming.has(run.id)) {
-        await new Promise(resolve => setTimeout(resolve,100));
-        continue;
-      }
-      this.claiming.add(run.id);
-      const grant = await request(this.storage, receipt, {action:'claim',permit:receipt.permit,binding:runBinding(current)})
-        .catch(() => null).finally(() => this.claiming.delete(run.id));
-      if (grant?.granted) {
-        const latest = await this.runtime.get(run.id);
-        if (latest?.ownerId === run.ownerId && latest?.attempt === run.attempt &&
-            ['running','starting'].includes(latest.state) && !signal?.aborted) {
-          this.approvalHolds.delete(run.id);
-          return result;
-        }
-        break;
-      }
-      await new Promise(resolve => setTimeout(resolve,1500));
-    }
-    return {status:'aborted'};
+    if (result.status === 'aborted') return result;
+    const current = await this.runtime.get(run.id);
+    if (signal?.aborted || this.held.get(run.id) !== receipt || !current ||
+        current.sessionId !== sessionId || current.taskId !== run.taskId ||
+        current.ownerId !== run.ownerId || current.attempt !== run.attempt ||
+        !['running','starting'].includes(current.state)) return {status:'aborted'};
+    return result;
   }
 
   private readonly held = new Map<string, Receipt>();
@@ -278,10 +227,14 @@ export class TaskSlots {
     try {
       const run = await this.runtime.get(runId);
       if (run && (run.state === 'starting' || run.state === 'running')) return;
+      // A reply reopens the same admitted run as waiting before its next
+      // claim. Keep its permit across that handoff, never for a first claim.
+      if (run && run.attempt > 0 && (run.state === 'waiting' ||
+          (run.state === 'paused' && run.waitCondition?.type === 'wait_until' &&
+           (run.waitCondition.until as {type?:unknown} | undefined)?.type === 'user_reply'))) return;
       await request(this.storage, receipt, {action:'release', permit});
       await this.storage.delete('tasks', prefix + runId);
       this.held.delete(runId);
-      this.approvalHolds.delete(runId);
       this.blocked.clear();
       if (!this.held.size && this.timer) { clearInterval(this.timer); this.timer = undefined; }
       this.wake();
