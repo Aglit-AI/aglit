@@ -1,3 +1,4 @@
+import { deliverProjectEdit, waitForDelivery } from '../project-writeback';
 import { reserveFileWrites, commitText } from '../file-write-reservation';
 import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
@@ -6,6 +7,7 @@ import * as fs from 'fs';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
+  supervisedWrite,
   createTextAssetEventMetadata,
   ensureParentDirectoryExists,
   ensureTerminalSessionForFileOps,
@@ -129,7 +131,11 @@ export class FileWriteTool {
         }
       }
 
-      await ensureParentDirectoryExists(absolutePath);
+      const employeeId = context?.employeeId ?? 'default';
+      const target = await supervisedWrite(absolutePath, employeeId, sessionId);
+      if (!target) await ensureParentDirectoryExists(absolutePath);
+      if (target && !existing && this.resolveAliasValue(args, 'expected_current_sha256', 'expectedCurrentSha256') !== undefined)
+        throw Error('Cannot confirm the expected project file version.');
 
       const content = args.content;
       const bytesWritten = Buffer.byteLength(content, 'utf8');
@@ -176,16 +182,30 @@ export class FileWriteTool {
             operation: 'Destructive overwrite',
           });
         }
-        const employeeId = context?.employeeId ?? 'default';
-        backupPath = await createSessionFileBackup({
-          sourcePath: absolutePath,
-          employeeId,
-          sessionId,
-        });
-        if (!backupPath) throw new Error('Cannot preserve a backup before overwrite.');
       }
-
-      await commitText(getCodexNativeIoService(), absolutePath, existingContent, content);
+      const backup = () => createSessionFileBackup({ sourcePath: absolutePath, employeeId, sessionId });
+      if (target) {
+        const session = terminalService.getSession(windowId);
+        const queued = await deliverProjectEdit(target, {
+          signal: context?.abortSignal, file: absolutePath, before: existingContent, after: content, backup,
+          authorize: () => {
+            if (!session?.isActive || session !== terminalService.getSession(windowId)) throw Error('File session changed.');
+            assertPathAllowedForWrite(terminalService, windowId, absolutePath);
+            assertPathAllowedForRead(terminalService, windowId, absolutePath);
+          },
+        });
+        const delivery = waitForDelivery(queued, release);
+        release = undefined;
+        const outcome = await delivery;
+        if ('pending' in outcome) return outcome.pending;
+        backupPath = outcome.backup;
+      } else {
+        if (existing) {
+          backupPath = await backup();
+          if (!backupPath) throw new Error('Cannot preserve a backup before overwrite.');
+        }
+        await commitText(getCodexNativeIoService(), absolutePath, existingContent, content);
+      }
       const formatHint = inferTextFormatFromPath(absolutePath);
       const statusLine = existing
         ? `Overwrote file (${bytesWritten} bytes)`

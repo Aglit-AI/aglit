@@ -1,3 +1,4 @@
+import { deliverProjectEdit, waitForDelivery } from '../project-writeback';
 import { reserveFileWrites, commitText } from '../file-write-reservation';
 import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
@@ -5,6 +6,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
+  assertPathAllowedForRead, assertPathAllowedForWrite, supervisedWrite,
   createTextAssetEventMetadata,
   ensureTerminalSessionForFileOps,
   normalizeInputPath,
@@ -385,13 +387,27 @@ export class FileUpdateTool {
       }
 
       const employeeId = context?.employeeId ?? 'default';
-      const backupPath = await createSessionFileBackup({
-        sourcePath: absolutePath,
-        employeeId,
-        sessionId,
-      });
+      const target = await supervisedWrite(absolutePath, employeeId, sessionId);
+      const backup = () => createSessionFileBackup({ sourcePath: absolutePath, employeeId, sessionId });
+      const session = terminalService.getSession(windowId);
+      let backupPath: string | null;
+      if (target) {
+        const queued = await deliverProjectEdit(target, {
+          signal: context?.abortSignal, file: absolutePath, before: originalRaw, after: finalOutput, backup,
+          authorize: () => {
+            if (!session?.isActive || session !== terminalService.getSession(windowId)) throw Error('File session changed.');
+            assertPathAllowedForWrite(terminalService, windowId, absolutePath);
+            assertPathAllowedForRead(terminalService, windowId, absolutePath);
+          },
+        });
+        const delivery = waitForDelivery(queued, release);
+        release = undefined;
+        const outcome = await delivery;
+        if ('pending' in outcome) return outcome.pending;
+        backupPath = outcome.backup;
+      } else backupPath = await backup();
       if (!backupPath) throw new Error('Cannot preserve a backup before update.');
-      await commitText(getCodexNativeIoService(), absolutePath, originalRaw, finalOutput);
+      if (!target) await commitText(getCodexNativeIoService(), absolutePath, originalRaw, finalOutput);
 
       const bytesBefore = Buffer.byteLength(originalRaw, 'utf8');
       const bytesAfter = Buffer.byteLength(finalOutput, 'utf8');
