@@ -3,7 +3,7 @@ import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.j
 export const webMarketingHeadline = productIntro.marketingHeadline;
 
 export const homeMarketing = {
-  title: 'Aglit AI | Run AI agents on Mac and Windows with the CLI',
+  title: 'Aglit AI | The control plane for the AI era',
   description: productIntro.marketingDescription,
 };
 

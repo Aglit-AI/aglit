@@ -94,7 +94,8 @@ function useDeployProjects(live = true, observeOnly = false) {
         // Watch-only roles cannot enumerate projects. An explicit role denial
         // clears this computer's cached notices without scheduling outage retries.
         if (observeOnly && memberView && result.httpStatus === 403 &&
-          (result.code === 'team_role_forbidden' || result.error === 'team_role_forbidden')) return [];
+          (result.code === 'team_role_forbidden' || result.error === 'team_role_forbidden' ||
+            result.code === 'review_access_restricted' || result.error === 'review_access_restricted')) return [];
         const reason = result.error || (data?.sync_unavailable ? 'Project sync is unavailable' : 'Project catalog unavailable');
         console.warn('[releases] Project catalog unavailable', { reason, status: result.httpStatus, code: result.code,
           deviceId: computer.deviceId, employeeId: computer.employeeId, memberView });

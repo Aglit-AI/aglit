@@ -44,6 +44,7 @@ import { HomeFaq } from './HomeFaq';
 import { HomeOpenSource } from './HomeOpenSource';
 import { HomePricing } from './HomePricing';
 import { showPricing } from '../content/homePricing';
+import { HomeTutorial } from './HomeTutorial';
 import { HomeWire } from './HomeWire';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { HomeHeroInstall, HomeHeroNavigation, HomeNextSection } from '../components/HomeHeroActions';
@@ -1907,6 +1908,7 @@ function MarketingHomePage() {
 
         <Suspense fallback={null}><HomeProductTour onRequestDemo={() => openRequestDemoFlow('demo')} /></Suspense>
 
+        <HomeTutorial />
         <HomeWire />
         {showPricing && <HomePricing />}
         <HomeOpenSource />
