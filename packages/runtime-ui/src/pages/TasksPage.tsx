@@ -26,6 +26,7 @@ import {
   Plus,
   Repeat,
   Search,
+  Settings,
   Upload,
   Webhook,
   X,
@@ -2383,6 +2384,7 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
     TaskNotificationRecipientOption[]
   >([]);
   const [notificationRecipientsLoading, setNotificationRecipientsLoading] = React.useState(false);
+  const [taskControlsOpen, setTaskControlsOpen] = React.useState(false);
   const [newTaskDialogOpen, setNewTaskDialogOpen] = React.useState(false);
   const [taskSettingsSummary, setTaskSettingsSummary] =
     React.useState<P1ChatConversationSummary | null>(null);
@@ -3653,6 +3655,19 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
                 <Filter className="h-4 w-4" aria-hidden="true" />
               </button>
               <FleetHealthButton deviceId={taskDeviceId ?? undefined} />
+              {shouldLoadTasks && (
+                <button
+                  type="button"
+                  aria-label="Task settings"
+                  title="Task settings"
+                  aria-expanded={taskControlsOpen}
+                  aria-controls="task-controls"
+                  onClick={() => setTaskControlsOpen(open => !open)}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm hover:bg-neutral-50 aria-expanded:border-neutral-950 aria-expanded:bg-neutral-950 aria-expanded:text-white sm:h-10 sm:w-10"
+                >
+                  <Settings className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
               {mobileTaskSearchOpen ? (
                 <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900 lg:hidden">
                   <Search className="h-4 w-4 shrink-0 text-neutral-500" aria-hidden="true" />
@@ -3728,19 +3743,28 @@ export const TasksPage = React.memo(function TasksPage({ active = true, showWork
               </button>
             </div>
           </div>
-          {shouldLoadTasks && <ManifestQueue key={`queues:${JSON.stringify(employeeDirectory.sourceScope)}`} source={employeeDirectory.sourceScope} />}
-          {shouldLoadTasks && <TaskConcurrency
-            key={`concurrency:${JSON.stringify(employeeDirectory.sourceScope)}`}
-            source={employeeDirectory.sourceScope}
-            employees={taskEmployeeScopes}
-            save={async (row, updates) => {
-              await updateTaskMutation.mutateAsync({
-                taskId:row.task_id, deviceId:row.device_id, employeeId:row.employee_id,
-                updates,
-              });
-              await handleTasksChanged();
-            }}
-          />}
+          {shouldLoadTasks && (
+            <section
+              id="task-controls"
+              aria-label="Task settings"
+              hidden={!taskControlsOpen}
+              className="max-h-[50dvh] shrink-0 overflow-y-auto overscroll-contain"
+            >
+              <ManifestQueue key={`queues:${JSON.stringify(employeeDirectory.sourceScope)}`} source={employeeDirectory.sourceScope} />
+              <TaskConcurrency
+                key={`concurrency:${JSON.stringify(employeeDirectory.sourceScope)}`}
+                source={employeeDirectory.sourceScope}
+                employees={taskEmployeeScopes}
+                save={async (row, updates) => {
+                  await updateTaskMutation.mutateAsync({
+                    taskId:row.task_id, deviceId:row.device_id, employeeId:row.employee_id,
+                    updates,
+                  });
+                  await handleTasksChanged();
+                }}
+              />
+            </section>
+          )}
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {tasksView === 'board' && tasksLoading ? (
               <p role="status" className="px-4 py-8 text-center text-sm text-neutral-500">

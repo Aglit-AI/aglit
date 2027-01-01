@@ -42,7 +42,7 @@ type project struct {
  seenMu sync.Mutex
  seen map[string]version
 }
-type handle struct { host *project; file *os.File; name string }
+type handle struct { host *project; file *os.File; name string; writeMu sync.Mutex }
 type version struct { ino uint64; size int64; mtime int64 }
 
 func versionOf(info fs.FileInfo) version {
@@ -61,7 +61,63 @@ func (p *project) fresh(name string, f *os.File) error {
  known, ok := p.seen[name]
  if !ok || known == versionOf(info) { return nil }
  log.Printf("project SMB: refused stale write to %q: changed by another writer since this session read it", name)
- return fmt.Errorf("%w: %s changed since it was read; read it again before writing", fs.ErrPermission, name)
+ return writeConflict("file changed since read")
+}
+
+// The SMB adapter maps this marker to STATUS_FILE_LOCK_CONFLICT. Never
+// retry a stale edit here: only the client can merge a newly read version.
+type writeConflict string
+func (e writeConflict) Error() string { return string(e) }
+func (writeConflict) SMBWriteConflict() {}
+
+// Each peer runs a separate host. Lock the actual objects, not a directory
+// shared by otherwise unrelated saves. An absent destination is protected by
+// RENAME_EXCL. Drop the first lock before waiting on a competing rename.
+func lockObjects(first, second *os.File) (func(), error) {
+ if second != nil {
+  a,err:=first.Stat();if err!=nil{return nil,err}
+  b,err:=second.Stat();if err!=nil{return nil,err}
+  if os.SameFile(a,b){second=nil}
+ }
+ deadline:=time.Now().Add(2*time.Second)
+ delay:=time.Millisecond
+ for {
+  err:=unix.Flock(int(first.Fd()),unix.LOCK_EX|unix.LOCK_NB)
+  if err==nil {
+   if second!=nil {err=unix.Flock(int(second.Fd()),unix.LOCK_EX|unix.LOCK_NB)}
+   if err==nil {
+    return func(){
+     if second!=nil {unix.Flock(int(second.Fd()),unix.LOCK_UN)}
+     unix.Flock(int(first.Fd()),unix.LOCK_UN)
+    },nil
+   }
+   unix.Flock(int(first.Fd()),unix.LOCK_UN)
+  }
+  if err!=unix.EWOULDBLOCK && err!=unix.EINTR{return nil,err}
+  if time.Now().After(deadline){return nil,writeConflict("project file busy")}
+  time.Sleep(delay)
+  if delay<16*time.Millisecond {delay*=2}
+ }
+}
+
+// flock is shared by requests using the same open descriptor. Serialize
+// those locally too, and verify the path still names the locked object.
+func (h *handle) beginWrite() (func(),error) {
+ h.writeMu.Lock()
+ release,err:=lockObjects(h.file,nil)
+ if err!=nil{h.writeMu.Unlock();return nil,err}
+ unlock:=func(){release();h.writeMu.Unlock()}
+ info,err:=h.file.Stat()
+ if err==nil {
+  var current fs.FileInfo
+  current,err=h.host.root.Stat(h.name)
+  if errors.Is(err,fs.ErrNotExist)||(err==nil&&!os.SameFile(info,current)){
+   err=writeConflict("project file replaced while open")
+  }
+ }
+ if err==nil {err=h.host.fresh(h.name,h.file)}
+ if err!=nil {unlock();return nil,err}
+ return unlock,nil
 }
 
 func (p *project) policy(names []string) ([]bool,error) {
@@ -118,7 +174,7 @@ func(p *project)open(raw string, writable bool) (*handle,error) {
  flags:=os.O_RDONLY|unix.O_NONBLOCK;if writable{flags=os.O_RDWR|unix.O_NONBLOCK}
  f,err:=p.root.OpenFile(name,flags,0)
  if err!=nil{return nil,err}
- h:=&handle{p,f,name}
+ h:=&handle{host:p,file:f,name:name}
  if _,err=h.check(writable);err!=nil{f.Close();return nil,err}
  return h,nil
 }
@@ -230,10 +286,10 @@ func(p *project)WriteFile(raw string,data []byte,mode os.FileMode)error{
   if e=p.allow(name,false,true);e!=nil{return e}
   dir,leaf,e:=p.parent(name);if e!=nil{return e};defer dir.Close()
   fd,e:=unix.Openat(int(dir.Fd()),leaf,unix.O_CREAT|unix.O_EXCL|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW,uint32(mode.Perm()&0777))
-  if e!=nil{return e};h=&handle{p,os.NewFile(uintptr(fd),name),name}
+  if e!=nil{return e};h=&handle{host:p,file:os.NewFile(uintptr(fd),name),name:name}
  }else if e!=nil{return e}
  defer h.file.Close();if _,e=h.check(true);e!=nil{return e}
- if e=p.fresh(h.name,h.file);e!=nil{return e}
+ unlock,e:=h.beginWrite();if e!=nil{return e};defer unlock()
  if e=h.file.Truncate(0);e!=nil{return e};_,e=h.file.WriteAt(data,0);p.remember(h.name,h.file);return e
 }
 func(p *project)MkDir(raw string,mode os.FileMode)error{
@@ -246,6 +302,7 @@ func(p *project)remove(raw string,directory bool)error{
  actual,info,e:=p.actual(h.file);if e!=nil||actual!=h.name||info.IsDir()!=directory{return fs.ErrPermission}
  if _,e=h.check(true);e!=nil{return e}
  dir,leaf,e:=p.parent(h.name);if e!=nil{return e};defer dir.Close()
+ unlock,e:=h.beginWrite();if e!=nil{return e};defer unlock()
  flags:=0;if directory{flags=unix.AT_REMOVEDIR}
  return unix.Unlinkat(int(dir.Fd()),leaf,flags)
 }
@@ -273,23 +330,16 @@ func(p *project)RenameWithReplace(from,to string,replace bool)error{
  }else if !errors.Is(e,fs.ErrNotExist){return e}
  srcDir,src,e:=p.parent(h.name);if e!=nil{return e};defer srcDir.Close()
  dstDir,dst,e:=p.parent(dest);if e!=nil{return e};defer dstDir.Close()
- // Serialize competing publications across the separate per-peer hosts.
- // No network or policy calls while holding the destination directory lock.
- deadline:=time.Now().Add(500*time.Millisecond)
- for {
-  e=unix.Flock(int(dstDir.Fd()),unix.LOCK_EX|unix.LOCK_NB)
-  if e==nil{break}
-  if e!=unix.EWOULDBLOCK||time.Now().After(deadline){return e}
-  time.Sleep(2*time.Millisecond)
- }
- defer unix.Flock(int(dstDir.Fd()),unix.LOCK_UN)
+ var targetFile *os.File
+ if !exclusive {targetFile=other.file}
+ unlock,e:=lockObjects(h.file,targetFile);if e!=nil{return e};defer unlock()
  current,e:=p.root.Lstat(h.name)
- if e!=nil||!os.SameFile(info,current){return fs.ErrPermission}
+ if e!=nil{return e};if !os.SameFile(info,current){return writeConflict("rename source changed")}
  if e=p.fresh(h.name,h.file);e!=nil{return e}
  if !exclusive{
   current,e=p.root.Lstat(dest);if e!=nil{return e}
   checked,err:=other.file.Stat()
-  if err!=nil||!os.SameFile(checked,current){return fs.ErrPermission}
+  if err!=nil{return err};if !os.SameFile(checked,current){return writeConflict("rename destination changed")}
   if e=p.fresh(dest,other.file);e!=nil{return e}
   e=unix.Renameat(int(srcDir.Fd()),src,int(dstDir.Fd()),dst)
  }else{
@@ -302,7 +352,7 @@ func(p *project)RenameWithReplace(from,to string,replace bool)error{
 }
 func(p *project)Truncate(raw string,size int64)error{
  h,e:=p.open(raw,true);if e!=nil{return e};defer h.file.Close()
- if e=p.fresh(h.name,h.file);e!=nil{return e}
+ unlock,e:=h.beginWrite();if e!=nil{return e};defer unlock()
  e=h.file.Truncate(size);p.remember(h.name,h.file);return e
 }
 func(p *project)Symlink(target,name string)error{return fs.ErrPermission}
@@ -341,7 +391,7 @@ func(p *project)OpenFile(name string)(filesystem.File,error){
 func(h *handle)ReadAt(b []byte,off int64)(int,error){if _,e:=h.check(false);e!=nil{return 0,e};h.host.remember(h.name,h.file);return h.file.ReadAt(b,off)}
 func(h *handle)WriteAt(b []byte,off int64)(int,error){
  if _,e:=h.check(true);e!=nil{return 0,e}
- if e:=h.host.fresh(h.name,h.file);e!=nil{return 0,e}
+ unlock,err:=h.beginWrite();if err!=nil{return 0,err};defer unlock()
  n,e:=h.file.WriteAt(b,off);h.host.remember(h.name,h.file);return n,e
 }
 func(h *handle)Sync()error{return h.file.Sync()}
@@ -349,7 +399,7 @@ func(h *handle)Close()error{return h.file.Close()}
 func(h *handle)Size()int64{info,e:=h.file.Stat();if e!=nil{return 0};return info.Size()}
 func(h *handle)Truncate(size int64)error{
  if _,e:=h.check(true);e!=nil{return e}
- if e:=h.host.fresh(h.name,h.file);e!=nil{return e}
+ unlock,err:=h.beginWrite();if err!=nil{return err};defer unlock()
  e:=h.file.Truncate(size);h.host.remember(h.name,h.file);return e
 }
 var _ filesystem.WritableFile = (*handle)(nil)
