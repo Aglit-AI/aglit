@@ -16,7 +16,14 @@ async function run({ request, project }: { request: PrivateStreamRequest; projec
   port.once('close', close);
   // The main process signs the one-use request and continues to check identity.
   // Never send credentials or a signed URL back in worker diagnostics.
-  const { socket, stream } = await connectPrivateSshStream(request);
+  const { socket, stream } = await connectPrivateSshStream(request).catch((error: NodeJS.ErrnoException) => {
+    // Preserve a retryable signal without forwarding the signed URL or classifying
+    // certificate and authorization errors as connectivity failures.
+    if (error?.message === 'Opening handshake has timed out' ||
+        ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(error?.code ?? ''))
+      throw Error('Project stream disconnected');
+    throw error;
+  });
   disconnect = () => socket.terminate();
   if (stopped) { disconnect(); return; }
   const heartbeat = setInterval(() => {
