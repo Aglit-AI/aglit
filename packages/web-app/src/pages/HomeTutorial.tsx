@@ -66,36 +66,20 @@ function WorldBriefs() {
 }
 
 const fixes = [
-  { name: 'Map', agent: 'Mike', device: 'MacBook Pro', image: map, request: 'The Sather Tower pin drops me behind the building. Move it to the entrance.', working: 'I’m comparing the map pin with the entrance coordinates.', result: 'The pin now leads to the front steps. I checked it from the campus map.' },
-  { name: 'Doors', agent: 'Iris', device: 'Windows PC', image: glade, request: 'I get stuck walking out of the library. Clear the doorway.', working: 'I found a collision box across the threshold. I’m adjusting it now.', result: 'I walked through the entrance in both directions without getting stuck.' },
-  { name: 'Flight', agent: 'Milly', device: 'Mac mini', image: balloon, request: 'The balloon controls disappear when I step into the basket. Keep them visible.', working: 'I’m checking where the pilot prompt switches off.', result: 'The prompt stays visible in the basket and clears when you step out.' },
+  { name: 'Map', agent: 'Mike', device: 'MacBook Pro', image: map, request: 'The Sather Tower pin drops me behind the building. Move it to the entrance.', result: 'The pin now leads to the front steps. I checked it from the campus map.' },
+  { name: 'Doors', agent: 'Iris', device: 'Windows PC', image: glade, request: 'I get stuck walking out of the library. Clear the doorway.', result: 'I walked through the entrance in both directions without getting stuck.' },
+  { name: 'Flight', agent: 'Milly', device: 'Mac mini', image: balloon, request: 'The balloon controls disappear when I step into the basket. Keep them visible.', result: 'The prompt stays visible in the basket and clears when you step out.' },
 ];
 
 function WorldChats() {
   const [active, select] = useState(0);
-  const [run, start] = useState(0);
-  const [done, finish] = useState(0);
-  useEffect(() => {
-    if (!run) return;
-    const timers = fixes.map((_, index) => window.setTimeout(() => finish(index + 1), 4000 + index * 2000));
-    return () => timers.forEach(timer => window.clearTimeout(timer));
-  }, [run]);
-  const running = run > 0 && done < fixes.length;
-  const status = (index: number) => !run ? 'Ready' : index < done ? 'Fixed' : 'Working';
   return (
     <section id="world-chats" aria-labelledby="world-chats-title" className="world-chats">
       <h3 id="world-chats-title">Three fixes at once</h3>
-      <p>Open a chat for each feature and assign it to a different computer. In this demo, you can follow one fix while the other two keep moving.</p>
-      <button type="button" className="world-run" disabled={running} onClick={event => {
-        finish(0);
-        start(run + 1);
-        if (window.matchMedia("(max-width: 850px)").matches) event.currentTarget.scrollIntoView({ block: "start" });
-      }}>
-        {running ? `${fixes.length - done} working · ${done} fixed` : run ? 'Replay demo' : 'Start all three chats'}
-      </button>
+      <p>Open a chat for each feature and assign it to a different computer. These example chats show three agents working in parallel.</p>
       <div className="world-switch" role="group" aria-label="Choose a feature chat">
         {fixes.map((fix, i) => <button type="button" key={fix.name} aria-pressed={active === i} onClick={() => select(i)}>
-          {fix.name}<small>{status(i)}</small>
+          {fix.name}
         </button>)}
       </div>
       <div className="world-threads aglit-remote-chat-light-theme">
@@ -104,14 +88,13 @@ function WorldChats() {
             <div className="world-thread-head">
               <ChatParticipantAvatar name={fix.agent} compact />
               <div><strong>{fix.agent} · {fix.name}</strong><small>{fix.device}</small></div>
-              <small data-state={status(i)}>{status(i)}</small>
             </div>
             <img loading="lazy" src={fix.image} alt={fix.name + ' in Aglit World'} />
             <div className="world-messages">
               <ChatCard kind="user" className={getChatCardBubbleClass('user')}>{fix.request}</ChatCard>
-              <div aria-live="polite">{run > 0 && <ChatCard kind="reply" className={getChatCardBubbleClass('reply')}>
-                <strong>{fix.agent}</strong> {i < done ? fix.result : fix.working}
-              </ChatCard>}</div>
+              <div><ChatCard kind="reply" className={getChatCardBubbleClass('reply')}>
+                <strong>{fix.agent}</strong> {fix.result}
+              </ChatCard></div>
             </div>
           </article>
         ))}
