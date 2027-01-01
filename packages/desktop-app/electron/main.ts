@@ -73,6 +73,7 @@ import * as url from 'url';
 import { promisify } from 'util';
 import { getRemoteInfraConfig, resetRemoteInfraConfigCache } from '../api/src/config/remote-config';
 import { getDesktopBuildInfo, getDesktopBuildInfoSummary } from '../api/src/build-info';
+import { peerStreamCounts } from '../api/src/services/remote/peer-stream-status';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
 import {
   dispatchWebRtcInput,
@@ -5461,6 +5462,38 @@ function updateTrayWarning(tray: typeof statusTray, warn: boolean) {
   console.info('[Tray]', miniComputerCliRuntime ? 'Chrome extension warning' : 'Setup warning', warn ? 'shown' : 'cleared');
 }
 
+let relayObservedSince = 0;
+let relayReminderChecked = false;
+
+async function suggestDirectConnection(relayed: boolean, openSettings: () => void) {
+  if (!relayed) { relayObservedSince = 0; return; }
+  if (relayReminderChecked) return;
+  const now = Date.now();
+  relayObservedSince ||= now;
+  if (now - relayObservedSince < 60_000 || !Notification?.isSupported?.()) return;
+  relayReminderChecked = true;
+  // Avoid repeated prompts across app updates. Store no connection details.
+  try {
+    const marker = path.join(app.getPath('userData'), 'direct-connection-tip');
+    const previous = await fs.promises.stat(marker).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return undefined;
+    });
+    if (previous && now - previous.mtimeMs < 7 * 86400_000) return;
+    const tip = new Notification({
+      title: 'Aglit is using a relay',
+      body: 'For a faster direct connection, use the same private network. Click to check Local Network access on this Mac.',
+      silent: true,
+    });
+    tip.once('click', openSettings);
+    tip.show();
+    await fs.promises.writeFile(marker, '', {flag: 'wx', mode: 0o600}).catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error;
+      await fs.promises.lutimes(marker, new Date(), new Date());
+    });
+  } catch { /* The tray guidance remains available without notifications. */ }
+}
+
 const refreshComputerUseTrayMenu = () => {
   if (computerUseTrayRefresh) return computerUseTrayRefresh;
   const tray = statusTray;
@@ -5490,7 +5523,17 @@ const refreshComputerUseTrayMenu = () => {
       return undefined;
     });
     if (statusTray !== tray) return;
+    const media = process.platform === 'darwin' ? await readRemoteDesktopMediaTransport() : undefined;
+    if (statusTray !== tray) return;
     const actions = {
+      connections: media && {
+        files: peerStreamCounts(),
+        desktop: { direct: media.direct, relay: media.turn, unknown: media.unknown,
+          negotiating: media.negotiating, available: media.status === 'observed' },
+      },
+      openLocalNetworkSettings: () => run(async () => {
+        if (!await openSetupPermissionSettings('local-network')) throw Error('Settings unavailable');
+      }, 'Open System Settings → Privacy & Security → Local Network.'),
       openConsole: () => run(() => control({ action: 'open-web', environment: environment ?? 'production' }),
         'Could not open Console. Check your sign-in and Remote Control settings.'),
       finishSetup: () => run(() => openComputerUseSetupTerminal(environment ?? 'production'),
@@ -5517,6 +5560,10 @@ const refreshComputerUseTrayMenu = () => {
     };
     updateTrayWarning(tray, needsComputerUseSetup(state));
     configureComputerUseTray(tray, environment, actions, state, changingTrayAccess);
+    if (actions.connections) {
+      const { files, desktop } = actions.connections;
+      void suggestDirectConnection(Boolean(state?.email && (files.relay || desktop.relay)), actions.openLocalNetworkSettings);
+    }
   })().catch(error => {
     console.warn('[Tray] Could not build the Computer Use tray menu:', error);
   }).finally(() => {
@@ -12223,6 +12270,10 @@ if (shouldRunRuntimeSupervisor) {
       }
       servicesInitialized = true;
       initializeMiniComputerCli(interruptedComputerUseChats, readComputerUseTransportStatus);
+      if (isComputerUse() && (process.platform === 'darwin' || process.platform === 'win32')) {
+        const { startTeamNotifications } = await import('./team-notifications');
+        app.once('will-quit', startTeamNotifications(container.resolve<FileStorageManager>('StorageManager')));
+      }
       initializeRemoteSecurityWindow(container.resolve(RemoteSessionService), path.join(__dirname, 'remote-security-preload.js'), async () => {
         const settings = container.resolve(SystemSettingsService);
         const { remoteAccessDeviceId } = await settings.getSettings();

@@ -9,6 +9,10 @@ type Revision = { topic: Topic; phase: 'ready' | 'changed'; revision: number };
 type Notice = { scope: string; revision?: Revision; reconnected?: boolean };
 type Listener = (notice: Notice) => void;
 type Follower = { abort: AbortController; listeners: Set<Listener>; scope?: string; revisions: Map<Topic, Revision> };
+// Keep ephemeral banners separate from roster listeners. A chat event must
+// neither invalidate the device cache nor be replayed to a new subscriber.
+type BannerListener = (data: unknown, scope: string) => void;
+const banners = new WeakMap<FileStorageManager, BannerListener>();
 const followers = new WeakMap<FileStorageManager, Follower>();
 
 /**
@@ -50,6 +54,19 @@ const STREAM_SESSION_MS = 16 * 60_000;
 const STREAM_SILENT_MS = 90_000;
 const streamUrl = () => createDesktopPublicApiClient().resolveUrl('/users/me/push/notifications/stream', {});
 const accountScope = (owner: Owner, url: string) => JSON.stringify([url, owner.ownerId, owner.sessionId]);
+
+export async function isCurrentNotificationScope(storage: FileStorageManager, scope: string) {
+  return accountScope(await currentModelOwner(storage), streamUrl()) === scope;
+}
+
+export function followDesktopBanners(storage: FileStorageManager, listener: BannerListener) {
+  const release = followAccountRevisions(storage, () => {});
+  banners.set(storage, listener);
+  return () => {
+    if (banners.get(storage) === listener) banners.delete(storage);
+    release();
+  };
+}
 
 export function followAccountRevisions(storage: FileStorageManager, listener: Listener): () => void {
   let follower = followers.get(storage);
@@ -131,7 +148,9 @@ async function follow(storage: FileStorageManager, follower: Follower): Promise<
         sessionSignal.throwIfAborted();
         follower.revisions.set(revision.topic, revision);
         emit({ scope, revision });
-      }, heard);
+      }, heard, data => {
+        if (!sessionSignal.aborted && follower.scope === scope) banners.get(storage)?.(data, scope);
+      });
     } catch {
       if (signal.aborted) return;
     }
@@ -145,7 +164,7 @@ async function follow(storage: FileStorageManager, follower: Follower): Promise<
 }
 
 async function readRevisions(body: ReadableStream<Uint8Array>, onRevision: (revision: Revision) => Promise<void>,
-  heard: () => void) {
+  heard: () => void, onBanner: (data: unknown) => void) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -159,6 +178,13 @@ async function readRevisions(body: ReadableStream<Uint8Array>, onRevision: (revi
       while ((separator = /\r?\n\r?\n/.exec(buffer))) {
         const lines = buffer.slice(0, separator.index).split(/\r?\n/);
         buffer = buffer.slice(separator.index + separator[0].length);
+        if (lines.includes('event: desktop_notification')) {
+          const data = lines.find(line => line.startsWith('data:'))?.slice(5);
+          if (data && data.length <= 4096) {
+            try { onBanner(JSON.parse(data)); } catch { /* Ignore malformed frames. */ }
+          }
+          continue;
+        }
         const match = /^event: *(devices|folders|providers)_(ready|changed)$/.exec(lines.find(line => line.startsWith('event:')) ?? '');
         if (!match) continue;
         const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');

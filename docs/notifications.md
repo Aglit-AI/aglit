@@ -13,3 +13,18 @@ Approval decisions go to the device and chat that issued the request. An authent
 Tool previews use the same renderer as chat. Capture the whole component and fit it inside the square attachment without cropping. Use only execution-scoped frames when the renderer needs them.
 
 See [Notifications in the project wiki](../.aglit/wiki/product/notifications.md).
+
+## Team alerts on Mac and Windows
+
+Computer Use listens for live desktop notifications on the signed-in account stream,
+including in tray-only mode. An authorized chat participant can get a banner for
+activity on another computer without registering a phone or keeping a browser open.
+The sender includes the chat category on the signed attention request. The server
+checks role and category preferences separately for each recipient. Muting a category
+does not clear the Console inbox. Pipeline notices use a separate preference and
+are excluded from these chat banners.
+
+The OS shows a device label and an activity description. Clicking opens the original
+chat in the Console, where normal access checks apply. The stream carries no chat
+text or action credentials. Desktop banners are live only and do not replay on reconnect.
+Enable notifications for Aglit Computer Use in System Settings or Windows Settings.

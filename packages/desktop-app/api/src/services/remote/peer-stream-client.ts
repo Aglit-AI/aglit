@@ -1,6 +1,6 @@
 import { checkServerIdentity, type PeerCertificate } from 'node:tls';
 import { X509Certificate } from 'node:crypto';
-import { startWireGuard, type PeerRoute } from './peer-stream-network';
+import { preferredLanEndpoint, startWireGuard, type PeerRoute } from './peer-stream-network';
 
 export function peerTls(certificate: string) {
   const pinned = new X509Certificate(certificate);
@@ -18,9 +18,22 @@ export async function selectPeerStream(route: PeerRoute | undefined, secret:stri
       !Array.isArray(route.endpoints) || !route.endpoints.length || route.endpoints.length>4 ||
       !/^[a-f0-9]{64}$/.test(route.publicKey)) throw Error('Both devices need the WireGuard update.');
   peerTls(route.certificate);
-  const helper = await startWireGuard({secret,offer:route}).catch(async error => {
+  const lan = preferredLanEndpoint(route.endpoints);
+  const offer = lan ? { ...route, endpoints: [lan, ...route.endpoints.filter(peer => peer !== lan)] } : route;
+  const started = performance.now();
+  let relayed = false;
+  const helper = await startWireGuard({secret, offer}).catch(async error => {
     if (!fallback || !route.relayTicket) throw error;
+    // A single lost handshake can otherwise put a long-lived mount on
+    // relay. Retry just the likely LAN path within the original dial budget.
+    const remaining = 13000 - (performance.now() - started);
+    if (lan && remaining >= 3000 && error?.retryable === true) {
+      const retry = await startWireGuard({secret, offer: {...route, endpoints: [lan]}}, 3000)
+        .catch(() => undefined);
+      if (retry) return retry;
+    }
+    relayed = true;
     return {port: await fallback(route.relayTicket)};
   });
-  return {origin:'https://127.0.0.1:'+helper.port,certificate:route.certificate};
+  return {relayed,origin:'https://127.0.0.1:'+helper.port,certificate:route.certificate};
 }
