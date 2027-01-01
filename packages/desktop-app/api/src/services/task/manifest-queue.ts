@@ -184,7 +184,12 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
           try{
             const result:any=await listEmployeeTasks({action:'list_tasks',employee_id:owner,search:task},{...ctx,id:randomUUID()});
             const row=result.tasks?.find((r:any)=>r.task_id===task && r.employee_id===owner);
-            if(!row||row.run_state==='unavailable'){
+            // The remote task can appear before its first run ID. Discovery
+            // reports a null state then. Keep the dispatch reservation until
+            // a later poll confirms execution or an explicit task hold.
+            const awaitingRun=row?.status==='active' && row.run_state==null &&
+              row.run_availability==='unavailable';
+            if(!row||row.run_state==='unavailable'||awaitingRun){
               await q('reason',{reason:'Some task owners are unavailable. Retaining their last confirmed status.'});
               continue;
             }

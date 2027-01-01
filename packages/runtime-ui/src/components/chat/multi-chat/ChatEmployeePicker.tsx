@@ -1,4 +1,5 @@
 import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
+import { ChatModelFields, type ChatModelPickerProps } from '../shared/ChatModelPicker';
 import { Check, ChevronDown, Search, Settings } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNativeWorkspaceEmployees } from '../../../hooks/useNativeWorkspaceEmployees';
@@ -9,11 +10,12 @@ import { useOpenWindowedChat } from '../new-chat/WindowedChatButton';
 
 type Recipient = { employeeId: string; deviceId: string; name: string; team: string; teamId: string; status?: string };
 
-export function ChatEmployeePicker({ chat, name, onSettings, onCreated }: {
+export function ChatEmployeePicker({ chat, name, onSettings, onCreated, modelPicker }: {
   chat: MiniChatDescriptor;
   name: string;
   onCreated?: (next: MiniChatDescriptor) => void;
   onSettings?: () => void;
+  modelPicker?: ChatModelPickerProps;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -41,7 +43,7 @@ export function ChatEmployeePicker({ chat, name, onSettings, onCreated }: {
         <span className="truncate">{busy ? 'Opening…' : name}</span>
         <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
       </button>
-      {open && <EmployeeList chat={chat} onSettings={onSettings}
+      {open && <EmployeeList modelPicker={modelPicker} chat={chat} onSettings={onSettings}
         onClose={() => { setOpen(false); trigger.current?.focus(); }}
         onChoose={recipient => void openChatFor(recipient.employeeId, recipient.deviceId, recipient.name,
           onCreated ? { onCreated } : { source: chat })} />}
@@ -49,12 +51,14 @@ export function ChatEmployeePicker({ chat, name, onSettings, onCreated }: {
   );
 }
 
-function EmployeeList({ chat, onClose, onChoose, onSettings }: {
+function EmployeeList({ chat, onClose, onChoose, onSettings, modelPicker }: {
   chat: MiniChatDescriptor;
   onClose: () => void;
   onChoose: (recipient: Recipient) => void;
   onSettings?: () => void;
+  modelPicker?: ChatModelPickerProps;
 }) {
+  const [showModels, setShowModels] = useState(false);
   const [query, setQuery] = useState('');
   const devices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const workspace = useNativeWorkspaceEmployees();
@@ -96,6 +100,16 @@ function EmployeeList({ chat, onClose, onChoose, onSettings }: {
     <div role="dialog" aria-label="Choose employee"
       className="absolute inset-x-2 top-full z-50 rounded-2xl border border-[var(--aglit-line-soft)] bg-[var(--aglit-color-raised)] p-2 text-sm text-[var(--aglit-color-text)] shadow-xl"
       onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+      {modelPicker && <button type="button" aria-expanded={showModels}
+        className="mb-1 flex min-h-10 w-full items-center justify-between rounded-xl px-3 hover:bg-neutral-500/10"
+        onClick={() => setShowModels(value => !value)}>
+        Change model <ChevronDown size={16} aria-hidden="true" />
+      </button>}
+      {showModels && modelPicker ? (
+        <div className="max-h-[min(24rem,50dvh)] overflow-y-auto overscroll-contain">
+          <ChatModelFields {...modelPicker} />
+        </div>
+      ) : <>
       <label className="mb-1 flex items-center gap-2 rounded-xl border border-[var(--aglit-line-soft)] px-3 focus-within:border-current">
         <Search aria-hidden="true" size={16} className="shrink-0 text-[var(--aglit-color-secondary)]" />
         <input autoFocus type="search" placeholder="Search employees or teams" aria-label="Search employees or teams"
@@ -125,6 +139,7 @@ function EmployeeList({ chat, onClose, onChoose, onSettings }: {
         ))}
         {!results.length && <p className="p-3 text-[var(--aglit-color-secondary)]">No employees found</p>}
       </div>
+      </>}
       {chat.sessionId && onSettings && <button type="button" onClick={() => { onClose(); onSettings(); }}
         className="flex w-full items-center gap-2 border-t border-[var(--aglit-line-soft)] px-3 py-3 hover:bg-neutral-500/10">
         <Settings className="h-4 w-4" aria-hidden="true" />Chat settings

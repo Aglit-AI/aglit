@@ -15,6 +15,7 @@ import { createDesktopPublicApiClient } from '../lib/publicApiClient';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { VirtualList } from './shared/VirtualList';
 import { ExpandableText } from './shared/ExpandableText';
+import { ExpandableSecureImage } from './shared/ExpandableSecureMedia';
 import { useTaskQueryIdentity } from '../hooks/useTaskQueryIdentity';
 import { NotificationChatLink } from './NotificationChatLink';
 import { NotificationOriginalAsk } from './notifications/NotificationOriginalAsk';
@@ -69,6 +70,7 @@ export function NotificationUpdates() {
     initialPageParam: undefined as string | undefined,
     enabled: identity.ready && Boolean(account),
     staleTime: Infinity,
+    refetchOnWindowFocus: 'always',
     gcTime: Infinity,
     refetchOnMount: 'always',
     queryFn: async ({ pageParam }) => {
@@ -82,6 +84,24 @@ export function NotificationUpdates() {
     },
     getNextPageParam: page => page.nextCursor ?? undefined,
   });
+  // Coalesce live attention while Updates is mounted. Do not poll idle chats.
+  const refreshHistory = history.refetch;
+  useEffect(() => {
+    if (!identity.ready || !account) return;
+    let timer: number | undefined;
+    const refresh = () => {
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void refreshHistory({ cancelRefetch: false });
+      }, 600);
+    };
+    window.addEventListener('aglit:task-notification', refresh);
+    return () => {
+      window.removeEventListener('aglit:task-notification', refresh);
+      window.clearTimeout(timer);
+    };
+  }, [identity.ready, identity.key, account, filter, refreshHistory]);
   const visible = identity.ready && account
     ? [...new Map((history.data?.pages.flatMap(page => page.records) ?? [])
       // Legacy redacted events without an original chat cannot resolve any content.
@@ -155,7 +175,11 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
             !/[?#]/.test(image)
             ? `${image}?deviceId=${encodeURIComponent(target.deviceId)}`
             : !redacted && typeof image === 'string' && image.startsWith('https://') ? image : undefined;
+          const proof = imageSrc && isSessionProofImagePath(imageSrc) ? imageSrc : undefined;
           const content = <>
+            {proof && <ExpandableSecureImage src={proof} alt="Notification proof" dialogTitle={title}
+              thumbnailMode="contain" containerClassName="my-2 w-full"
+              className="block max-h-72 w-full rounded-lg object-contain" />}
             <div className="space-y-0.5">
               <h3 className="min-w-0 break-words text-xs font-medium text-[var(--aglit-color-secondary)]">{statusCopy ? 'Task update' : title || 'Notification'}</h3>
               <time className="block text-xs text-[var(--aglit-color-secondary)]" title={new Date(row.createdAt).toLocaleString()} dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time>
@@ -171,7 +195,7 @@ const NotificationRow = memo(function NotificationRow({ row, identityKey, accoun
               </details>
               <p>{statusCopy.next}</p>
             </div>}
-            {((!statusCopy && body) || imageSrc) && <ExpandableText text={statusCopy ? '' : body} title={statusCopy ? 'Task update' : title || 'Notification'} image={imageSrc ? { src: imageSrc, alt: 'Notification proof' } : undefined} className="mt-1 text-sm leading-5 text-[var(--aglit-color-text)]">
+            {((!statusCopy && body) || (imageSrc && !proof)) && <ExpandableText text={statusCopy ? '' : body} title={statusCopy ? 'Task update' : title || 'Notification'} image={imageSrc && !proof ? { src: imageSrc, alt: 'Notification proof' } : undefined} className="mt-1 text-sm leading-5 text-[var(--aglit-color-text)]">
 
             </ExpandableText>}
             {imageSrc && isSessionProofImagePath(imageSrc) && <a href={imageSrc} target="_blank" rel="noreferrer"

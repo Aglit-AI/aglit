@@ -23,6 +23,7 @@ type CompactChatHeaderProps = {
   chat: MiniChatDescriptor;
   onNewRecipient?: (next: MiniChatDescriptor) => void;
   settingsId?: string | null;
+  modelPicker?: import('../shared/ChatModelPicker').ChatModelPickerProps;
   defaultStarred?: boolean;
   density?: CompactChatHeaderDensity;
   attention?: MiniChatAttention;
@@ -40,6 +41,7 @@ export function CompactChatHeader({
   chat,
   defaultStarred,
   onNewRecipient,
+  modelPicker,
   settingsId,
   density = 'default',
   attention = null,
@@ -138,7 +140,7 @@ export function CompactChatHeader({
                 <HoverScrollTitle>{title}</HoverScrollTitle>
               </span>
             ) : canChooseEmployee ? (
-              <ChatEmployeePicker onCreated={onNewRecipient} chat={chat} name={employeeName || 'Choose employee'} onSettings={settingsId ? undefined : () => openSettings(chat.sessionId, 'settings')} />
+              <ChatEmployeePicker modelPicker={modelPicker} onCreated={onNewRecipient} chat={chat} name={employeeName || 'Choose employee'} onSettings={settingsId ? undefined : () => openSettings(chat.sessionId, 'settings')} />
             ) : (
               <button type="button" disabled={!chat.sessionId} onClick={() => openSettings(chat.sessionId, 'settings')}
                 title="Chat settings"

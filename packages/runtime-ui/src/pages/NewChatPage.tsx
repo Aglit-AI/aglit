@@ -37,7 +37,7 @@ import { AssignedDeviceSelectorHostContext } from '@/components/chat/live-stream
 import { ComposerDeviceSelector } from '@/components/chat/live-stream/ComposerDeviceSelector';
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
 import { expandMiniChat } from '../components/chat/multi-chat/miniChatNavigation';
-import { ChatModelPicker, type ChatModelPickerProps } from '../components/chat/shared/ChatModelPicker';
+import type { ChatModelPickerProps } from '../components/chat/shared/ChatModelPicker';
 import { useNewChatAction } from '../components/chat/new-chat/WindowedChatButton';
 import { workspacePrompts } from '@/components/chat/new-chat/workspacePrompts';
 import { WorkspaceTabs, type Display } from '@/components/chat/new-chat/WorkspaceTabs';
@@ -5807,19 +5807,13 @@ const NewChatComposerPage = React.memo(function NewChatComposerPage() {
                         }}
                         draftWorkingDirectory={selectedProjectDirectory ?? undefined}
                         draftModelPicker={panelPicker}
-                        headerOverride={({ settingsId, blank }) => <>
+                        headerOverride={({ settingsId, modelPicker }) => (
                           <CompactChatHeader
                             chat={{ sessionId: '', title: '', employeeId: chatTarget, deviceId: effectiveRemoteDeviceId,
                               participants: [{ id: chatTarget, name: agentDisplayName }] }}
-                            onNewRecipient={expandMiniChat} settingsId={settingsId}
+                            onNewRecipient={expandMiniChat} settingsId={settingsId} modelPicker={modelPicker}
                           />
-                          {blank && (!settingsId || settingsId === `agent:${chatTarget}`) && (
-                            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 pb-2">
-                              <div className="min-w-0 max-w-full">{projectControls}</div>
-                              <ChatModelPicker {...panelPicker} inline />
-                            </div>
-                          )}
-                        </>}
+                        )}
                       />
                     </div>
                   </React.Suspense>

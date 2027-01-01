@@ -2679,7 +2679,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
       .replace(/\s+/g, ' ');
     const todoCompletionDedupe = await this.reserveNotificationDedupe(
       'todo-completion',
-      [employeeId, sessionId, normalizedTodoContent, normalizedCompletionSummary].join(':'),
+      [employeeId, sessionId, options.todoId, normalizedTodoContent, normalizedCompletionSummary].join(':'),
       TODO_COMPLETION_NOTIFICATION_DEDUPE_TTL_MS,
       this.recentTodoCompletionNotifications
     );
@@ -2744,6 +2744,9 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
         deviceId: notificationDeviceId,
           deepLink,
         preferenceCategory: 'todoCompleted',
+        ticketId: options.taskTicketId,
+        taskName: options.taskName,
+        agentName: options.agentName,
         toolExecutionId: options.toolExecutionId,
         toolName: options.toolName,
         ...(options.imageUrl ? { proofImageUrl: options.imageUrl } : {}),
@@ -2752,7 +2755,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
     };
 
     const results = await this.sendToUser(accessToken, payload, sensitivePayload);
-    if (!results.some(result => result.success)) {
+    if (!results.some(result => result.success) && !this.wasDeliveredInApp(results)) {
       await this.releaseNotificationDedupe(
         todoCompletionDedupe.storageKey,
         this.recentTodoCompletionNotifications
