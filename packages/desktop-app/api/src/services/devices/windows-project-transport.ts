@@ -1,3 +1,4 @@
+import { recheckProjectOwner } from '../remote/project-owner-check';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -66,7 +67,8 @@ export function startWindowsProject(
         const check = setInterval(() => {
           if (checking || stopping) return;
           checking = true;
-          void identity().then(() => {
+          const proof = mounted ? recheckProjectOwner(identity, () => !stopping) : identity();
+          void proof.then(() => {
             if (!stopping) active.postMessage('verified');
           }).catch(() => {
             if (!stopping) report('owner-check-failed');
