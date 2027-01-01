@@ -25,38 +25,33 @@ function connectionMenu(routes: TrayConnections, openSettings: () => void) {
   const { files, desktop } = routes;
   const direct = files.direct + desktop.direct;
   const relay = files.relay + desktop.relay;
-  const title = direct && relay ? `${relay} on relay` : relay ? 'Relay' : direct ? 'Direct'
-    : desktop.negotiating ? 'Connecting' : desktop.unknown ? 'Unknown' : '';
+  const mode = relay ? (direct ? 'Relay + Direct' : 'Relay') : direct ? 'Direct'
+    : desktop.negotiating ? 'Connecting' : desktop.unknown ? 'Unknown' : 'Idle';
   const media = [
     routeText(desktop), desktop.negotiating && `${desktop.negotiating} connecting`,
     desktop.unknown && `${desktop.unknown} unknown`,
   ].filter(Boolean).join(' · ') || (desktop.available ? 'Idle' : 'Unavailable');
   const status = [`Projects & SSH — ${routeText(files) || 'Idle'}`, `Remote desktop — ${media}`];
-  const tips = relay ? [
-    'Direct connections can reduce lag and speed up transfers.',
-    'Use the same private Wi-Fi or Ethernet network.',
-    'Allow Local Network access for Aglit on both Macs.',
-    ...(files.relay ? ['Finish transfers before reconnecting projects or SSH.'] : []),
-    ...(desktop.relay ? ['Reconnect the desktop viewer to retry direct.'] : []),
-  ] : direct ? [
-    'Direct connections already skip the relay.',
-    'For faster transfers, try Ethernet or move closer to the Wi-Fi router.',
-  ] : [
-    'Use the same private network for a direct connection.',
-    'Check Local Network access on both Macs if a connection fails.',
-  ];
+  const label = 'Connection: ' + mode;
+  const toolTip = relay ? [
+    'For a direct connection, use the same trusted network.',
+    'On each Mac, open System Settings → Network → Firewall → Options.',
+    files.relay ? 'Allow incoming connections for Aglit Computer Use and aglit-wireguard if blocked.'
+      : 'Allow incoming connections for Aglit Computer Use if blocked.',
+    'Keep the firewall on. Check Privacy & Security → Local Network for Aglit, then reconnect.',
+  ].join('\n') : undefined;
   const item: MenuItemConstructorOptions = {
-    label: relay ? 'How to connect directly' : 'Connections & speed tips',
+    label,
+    toolTip,
     submenu: [
       ...status.map(label => ({ label, enabled: false })),
-      { type: 'separator' },
-      ...tips.map(label => ({ label, enabled: false })),
-      ...(!relay ? [{ label: 'Open Local Network Settings…', click: openSettings }] : []),
+      ...(relay ? [
+        { type: 'separator' as const },
+        { label: 'Open Local Network Settings…', click: openSettings },
+      ] : []),
     ],
   };
-  const summary = routeText({ direct, relay });
-  const details = ' — ' + status.join(' · ') + (relay ? '\nOpen the menu for a faster direct connection.' : '');
-  return { title, item, details, relay, summary };
+  return { item, details: toolTip ? ' — ' + label + '\n' + toolTip : '' };
 }
 
 type TrayActions = {
@@ -89,11 +84,11 @@ function accessIndicator(enabled: boolean) {
   return nativeImage.createFromBitmap(pixels, { width, height, scaleFactor: 2 });
 }
 
-export function setDesktopTrayIdentity(tray: Tray, environment: TrayEnvironment, details = '', route = ''): void {
+export function setDesktopTrayIdentity(tray: Tray, environment: TrayEnvironment, details = ''): void {
   const label = environment === 'staging' ? 'STAGING' : environment === 'dev' ? 'DEV' : '';
   const scope = environment === 'staging' ? ' (STAGING)' : environment === 'dev' ? ' (Dev)' : '';
   tray.setToolTip('Aglit Computer Use' + scope + details);
-  if (process.platform === 'darwin') tray.setTitle([label, route].filter(Boolean).join(' · '));
+  if (process.platform === 'darwin') tray.setTitle(label);
 }
 
 // Use a distinct silhouette even when Windows or macOS renders the tray at 16px.
@@ -123,21 +118,13 @@ export function configureComputerUseTray(
   changingAccess = false,
 ): void {
   const connection = actions.connections && connectionMenu(actions.connections, actions.openLocalNetworkSettings);
-  setDesktopTrayIdentity(tray, environment, connection?.details, connection?.title);
+  setDesktopTrayIdentity(tray, environment, connection?.details);
   // Signed-out setup defaults to requesting approval. Only the preference is checked.
   const accessPreferred = state?.anywhereAccessEnabled ?? Boolean(state && !state.email);
   const accessIcon = accessIndicator(accessPreferred);
   const items: MenuItemConstructorOptions[] = [];
   if (process.platform === 'win32' && environment === 'staging') {
     items.push({ label: 'STAGING', enabled: false }, { type: 'separator' });
-  }
-  if (connection?.relay) {
-    items.push(
-      { label: connection.summary, enabled: false },
-      connection.item,
-      { label: 'Check Local Network Access…', click: actions.openLocalNetworkSettings },
-      { type: 'separator' },
-    );
   }
   items.push(
     { label: 'Console', enabled: state?.consoleAvailable === true && !changingAccess, click: actions.openConsole },
@@ -150,7 +137,7 @@ export function configureComputerUseTray(
       click: () => actions.setLocalPreference('project-sync', !state?.projectSyncEnabled) },
     { type: 'separator' },
   );
-  if (connection && !connection.relay) items.push(connection.item, { type: 'separator' });
+  if (connection) items.push(connection.item, { type: 'separator' });
   if (state?.email) items.push({ label: state.email, enabled: false });
   if (needsComputerUseSetup(state)) {
     items.push({ label: 'Setup incomplete — Open CLI…', click: actions.finishSetup });
