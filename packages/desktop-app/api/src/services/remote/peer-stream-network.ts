@@ -32,28 +32,29 @@ export function startWireGuard(config: {peerKey:string; localPort:number} | {sec
   return new Promise<{port:number; publicKey:string; close:()=>void}>((resolve,reject) => {
     const child = spawn(binary,[],{windowsHide:true,stdio:['pipe','pipe','ignore']});
     const close = () => { if (child.exitCode === null && !child.killed) child.kill(); };
-    const fail = () => {
+    const role = 'localPort' in config ? 'listener' : 'dialer';
+    const fail = (reason: string) => {
       clearTimeout(timer);
       close();
-      reject(Error('Direct WireGuard connection unavailable. Update both apps and try the same Wi-Fi. On Mac, allow Aglit under System Settings → Privacy & Security → Local Network. Allow Aglit and aglit-wireguard through the firewall on private networks only.'));
+      reject(Error(`Direct WireGuard connection unavailable (${role}: ${reason}).`));
     };
-    const timer = setTimeout(fail,13000);
-    child.once('error',fail);
-    child.once('exit',fail);
-    child.stdin.on('error',fail);
-    child.stdout.on('error',fail);
+    const timer = setTimeout(() => fail('startup timed out'),13000);
+    child.once('error',(error: NodeJS.ErrnoException) => fail('launch ' + (error.code ?? 'failed')));
+    child.once('exit',(code,signal) => fail('early exit ' + (signal ?? code)));
+    child.stdin.on('error',() => fail('input closed'));
+    child.stdout.on('error',() => fail('output closed'));
     let response = '';
     child.stdout.on('data', chunk => {
       response += chunk;
-      if (response.length>256) return fail();
+      if (response.length>256) return fail('invalid response');
       if (!response.endsWith('\n')) return;
       try {
         const {port,publicKey} = JSON.parse(response);
         if (!Number.isInteger(port) || port<1024 || port>65535 ||
-            ('localPort' in config && !/^[a-f0-9]{64}$/.test(publicKey))) return fail();
+            ('localPort' in config && !/^[a-f0-9]{64}$/.test(publicKey))) return fail('invalid response');
         clearTimeout(timer);
         resolve({port,publicKey,close});
-      } catch { fail(); }
+      } catch { fail('invalid response'); }
     });
     child.stdin.write(JSON.stringify(config)+'\n');
   });

@@ -41,6 +41,8 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
 const send = message => { if (process.connected) try { process.send(message); } catch { /* app went away */ } };
 process.once('message', async ({ revision, binding, groupId, directory: fixedDirectory, authentication, foreground, phase }) => {
   const config = path.join(process.env.AGLIT_PROJECT_MOUNT_PROFILE, 'ipc/sdk-ipc.json');
+  const generation = () => fs.lstat(config, { bigint: true }).then(
+    info => info.isFile() ? [info.dev, info.ino, info.mtimeNs].join(':') : null, () => null);
   const invoke = (action, fields) => control(config, action, fields);
   // One fixed folder per project: the first mount and every reconnect use it.
   let directory = fixedDirectory, mounted = false, lastMounted = 0, attempt = 0, activePhase, firstFailures = 0;
@@ -64,7 +66,8 @@ process.once('message', async ({ revision, binding, groupId, directory: fixedDir
   await fs.writeFile(pidFile, JSON.stringify({ pid: process.pid, binding, groupId, script: ownScript }), { mode: 0o600 });
   try {
     for (;;) {
-      let waitingForSdk = false;
+      const before = await generation();
+      if (stopping) break;
       try {
         activePhase = 'catalog';
         const source = await invoke('projects-mount-source', {
@@ -111,12 +114,15 @@ process.once('message', async ({ revision, binding, groupId, directory: fixedDir
         }
         if (!mounted) {
           // A missing Remote Access confirmation carries a challengeId key, even when it is empty.
-          if (activePhase !== 'transport' || (error && typeof error === 'object' && 'challengeId' in error) ||
+          // A background mount can start in the middle of a local app swap.
+          // Retry only a missing local endpoint. Never replay a confirmation.
+          const localRestart = !authentication && !foreground && activePhase === 'catalog' &&
+            ['ENOENT', 'ECONNREFUSED'].includes(error?.code);
+          if ((!localRestart && activePhase !== 'transport') || (error && typeof error === 'object' && 'challengeId' in error) ||
               ++firstFailures >= FIRST_MOUNT_ATTEMPTS) throw error;
           process.stderr.write('Project share ' + groupId + ' did not mount; retrying: ' + (error?.message || error) + '\n');
         } else {
           if (Date.now() - lastMounted > RECONNECT_WINDOW_MS) throw error;
-          waitingForSdk = activePhase === 'catalog' && /ENOENT|ECONNREFUSED/.test(error?.message || '');
           process.stderr.write('Project share reconnect failed: ' + (error?.message || error) + '\n');
         }
       }
@@ -130,17 +136,17 @@ process.once('message', async ({ revision, binding, groupId, directory: fixedDir
       const wait = Math.round((0.5 + Math.random()) *
         Math.min(failingFor > FAST_RETRY_MS ? MAX_SLOW_DELAY_MS : MAX_FAST_DELAY_MS, 1000 * 2 ** attempt++));
       const waitStarted = Date.now();
-      // A local update briefly removes the SDK socket. Wake on its return
-      // instead of sleeping through the next backoff. Keep remote outage
-      // backoff and repeat the authenticated catalog lookup on every retry.
-      const sdkSocket = path.join(path.dirname(config), 'sdk.sock');
-      const socketReady = () => fs.lstat(sdkSocket).then(info => info.isSocket(), () => false);
-      const watchSocket = waitingForSdk && !(await socketReady());
+      // The SDK publishes a fresh descriptor on restart. A stale socket can
+      // still exist after a crash, or be replaced between two checks. Watch
+      // the descriptor generation, never a guessed endpoint or token.
       for (let remaining = wait; remaining > 0 && !stopping; remaining -= 1000) {
         await delay(Math.min(1000, remaining));
-        if (watchSocket && await socketReady()) {
+        if (stopping) break;
+        const current = await generation();
+        if (current && current !== before) {
+          if (mounted && await superseded()) return;
           attempt = 0;
-          await delay(Math.floor(Math.random() * 500));
+          await delay(Math.floor(Math.random() * 2000));
           break;
         }
       }
