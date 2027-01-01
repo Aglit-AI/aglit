@@ -28,7 +28,7 @@ async function mountClientRevision(script: string): Promise<string> {
 type Authentication = { challenge_id: string; code: string };
 type Mount = { ready: Promise<string>; reconnecting?: Promise<void>; directory?: string; volume?: number; remote?: string; closeWindows?: () => void; workerPid?: number; record: FolderSyncRecord };
 type ChallengePhase = 'catalog' | 'transport';
-type Challenge = { message: string; requiresPairing?: boolean; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
+type Challenge = { networkGroup?: string; message: string; requiresPairing?: boolean; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase; until: number };
 
 export const projectPairingMessage = 'The project source must confirm this computer. Select the project to request a security code.';
 export function needsProjectPairing(error: unknown): boolean {
@@ -98,6 +98,37 @@ export class ProjectSmbMounts {
     }
   }
 
+  // Group only transport failures. A successful sibling says nothing about
+  // permissions, credentials or the existence of another project.
+  private networkGroup(record: FolderSyncRecord, reason?: string) {
+    const { scope, folder } = record;
+    const source = folder.source;
+    if (!source?.identity_fingerprint || !source.device_id ||
+        (reason !== undefined && !/^(?:fetch failed$|The operation was aborted due to timeout$|Direct WireGuard connection unavailable[. (]|Windows project connection timed out$|Project stream disconnected$)/.test(reason))) return;
+    return createHash('sha256').update(JSON.stringify([scope.ownerId, scope.employeeId, scope.deviceId, folder.team_id,
+      source.device_id, source.employee_id, source.identity_fingerprint])).digest('hex');
+  }
+  private mounted(key: string, record: FolderSyncRecord) {
+    this.failureCounts.delete(key);
+    const group = this.networkGroup(record);
+    if (!group) return;
+    for (const failure of this.failures.values()) {
+      if (failure.networkGroup === group && !failure.requiresPairing && !failure.challengeId)
+        failure.until = 0;
+    }
+  }
+  // One early retry per disconnected source on the existing minute tick.
+  // open() still performs the full authenticated admission for each share.
+  private readonly nextNetworkRetry = new Map<string, number>();
+  retryNetworkFailure(record: FolderSyncRecord) {
+    const key = this.key(record);
+    const failure = this.failures.get(key);
+    if (!failure?.networkGroup || failure.requiresPairing || failure.challengeId ||
+        this.mounts.has(key) || (this.nextNetworkRetry.get(failure.networkGroup) ?? 0) > Date.now()) return false;
+    this.nextNetworkRetry.set(failure.networkGroup, Date.now() + 60_000);
+    failure.until = 0;
+    return true;
+  }
   private rememberFailure(key: string, failure: Omit<Challenge, 'until'>, confirmation = Boolean(failure.challengeId)) {
     const count = (this.failureCounts.get(key) ?? 0) + 1;
     this.failureCounts.set(key, count);
@@ -186,6 +217,7 @@ export class ProjectSmbMounts {
     this.mounts.clear();
     this.failures.clear();
     this.failureCounts.clear();
+    this.nextNetworkRetry.clear();
     this.localViews.clear();
     const stopped = new Set<number>();
     for (const mount of mounts) {
@@ -351,7 +383,7 @@ export class ProjectSmbMounts {
           mount.volume = stats.dev;
           mount.remote = volume.directory;
           mount.directory = directory;
-          this.failureCounts.delete(key);
+          this.mounted(key, record);
           return directory;
         } catch (error) {
           volume.close();
@@ -385,7 +417,9 @@ export class ProjectSmbMounts {
         else if (reason === 'Opening this project requires the Windows SMB client with alternate TCP port support (Windows 11 24H2 or later).' ||
             /^Windows could not connect the encrypted project share( \(Windows error (\d{1,6}|0x[A-F0-9]{8})\))?$/.test(reason))
           message = reason;
-        if (remember) this.rememberFailure(key, { message });
+        const networkGroup = this.networkGroup(record, reason);
+        if (networkGroup) message = 'Project connection interrupted. Retrying automatically.';
+        if (remember) this.rememberFailure(key, { message, networkGroup });
         throw Object.defineProperty(Error(message), 'cause', { value: error, configurable: true, writable: true });
       });
       const mount: Mount = { ready, record };
@@ -457,7 +491,7 @@ export class ProjectSmbMounts {
       child.once('message', async (message: { directory?: string; error?: string; challengeId?: string; consoleUrl?: string; phase?: ChallengePhase }) => {
         if (message.error) {
           this.rememberFailure(key, { message: message.error, challengeId: message.challengeId,
-            consoleUrl: message.consoleUrl, phase: message.phase });
+            consoleUrl: message.consoleUrl, phase: message.phase, networkGroup: this.networkGroup(record, message.error) });
           reject(Error(message.error));
           return;
         }
@@ -468,7 +502,7 @@ export class ProjectSmbMounts {
             throw Error('Project volume is unavailable');
           assertEnabled();
           mount.directory = message.directory;
-          this.failureCounts.delete(key);
+          this.mounted(key, record);
           resolve(message.directory);
         } catch (error) { if (child.pid) stopWorker(child.pid); reject(error); }
       });
