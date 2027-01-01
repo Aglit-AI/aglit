@@ -84,7 +84,7 @@ $defs:
       project_id:
         type: string
         minLength: 1
-        description: Existing Project task or ticket id in the assigned workspace. Validated before creating the delegated task; distinct from legacy parentTaskId.
+        description: Optional project ID or ticket to help locate the folder. Omit for discovery. Does not grant access or override a synced workspace.
       priority:
         type: string
         enum: [p0, p1, p2]

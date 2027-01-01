@@ -1,3 +1,4 @@
+import { withProjectHint } from '../../../../devices/employee-task-project-binding';
 import { agentChatPolicy } from '../../../../task/agent-chat-policy';
 import { withTaskSubmission } from '../../../../task/task-submission-activity';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
@@ -1173,6 +1174,7 @@ export class TaskTool extends BaseTool {
   // ─────────────────────────────────────────────────────────────
 
   private async createTask(args: TaskToolArgs, delegatedCreate: boolean, sourceAudience?: TaskCreationAudience, syncedProject?: ReassignmentProject): Promise<CallToolResult> {
+    args = withProjectHint(args);
     const { name, description, categories, status, trigger, sequence } = args;
 
     if (!name) {
