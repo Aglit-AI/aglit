@@ -1,3 +1,4 @@
+import { recheckProjectOwner } from './project-owner-check';
 import {streamKey} from './peer-stream-network';
 import { startWindowsProject } from '../devices/windows-project-transport';
 import { openProjectShare } from '../devices/project-smb-session';
@@ -357,7 +358,11 @@ export class SshTunnelService {
     try {
       const authorize = async () => {
         if (Date.now() - entry.authorizedAt < EXCHANGE_AUTHORIZATION_MS) return;
-        await entry.assertCurrent(); entry.authorizedAt = Date.now();
+        if (entry.projectId) {
+          await recheckProjectOwner(() => entry.assertCurrent(),
+            () => this.outgoing.get(entry.id) === entry && !entry.stream.destroyed && !entry.disconnected());
+        } else await entry.assertCurrent();
+        entry.authorizedAt = Date.now();
       };
       await authorize();
       const bytes = Buffer.from(input.data, 'base64');
