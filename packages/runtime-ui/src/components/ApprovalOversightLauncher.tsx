@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import { useQuery } from '@tanstack/react-query';
+import { fetchPipelinePreference, pipelinePreferenceKey } from '../config/notificationPreferences';
 import { usePipelineNotices } from './notifications/DeploysTab';
 import { deviceNotices } from './notifications/operationalNotices';
 import { readFleet } from './tasks/FleetHealthDialog';
@@ -64,8 +65,14 @@ export function ApprovalOversightLauncher({
   // Release and fleet catalogs require the Console's remote account transport.
   // They must not turn a verified phone chat inventory into a failed check.
   const live = visible && !privatePhone;
-  const releases = usePipelineNotices(live);
-  const pipelines = privatePhone ? { notices: [], checking: false, incomplete: false, failedNames: [] } : releases;
+  const pipelinePreference = useQuery({
+    queryKey: [...pipelinePreferenceKey, scope],
+    queryFn: fetchPipelinePreference,
+    enabled: live,
+  });
+  const showPipelines = !privatePhone && pipelinePreference.data === true;
+  const releases = usePipelineNotices(live && showPipelines);
+  const pipelines = !showPipelines ? { notices: [], checking: false, incomplete: false, failedNames: [] } : releases;
   // A check in progress is not a notice: nobody can act on it.
   const pipelineNotice = !pipelines.incomplete || pipelines.checking ? ''
     : pipelines.failedNames.length ? `Couldn’t check release notifications on ${pipelines.failedNames.join(', ')}. Retrying automatically.`

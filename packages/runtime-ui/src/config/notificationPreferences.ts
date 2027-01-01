@@ -43,12 +43,18 @@ export const DEFAULT_USER_NOTIFICATION_PREFERENCES: UserNotificationPreferences 
   reviews: true,
   teamInvitations: true,
   employeeHealth: true,
-  pipelineHealth: true,
+  pipelineHealth: false,
   hostHealth: true,
   emailNotifications: false,
 };
 
 const client = createDesktopPublicApiClient();
+export const pipelinePreferenceKey = ['pipeline-notification-preference'] as const;
+export async function fetchPipelinePreference(): Promise<boolean> {
+  const response = await client.invoke('/users/me/push/preferences', {});
+  return response?.preferences?.pipelineHealth === true;
+}
+
 let cachedPreferences: UserNotificationPreferences | null = null;
 let preferencesRequest: Promise<UserNotificationPreferences> | null = null;
 

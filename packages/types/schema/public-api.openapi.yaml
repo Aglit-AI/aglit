@@ -8000,7 +8000,7 @@ components:
         reviews: { type: boolean, default: true }
         teamInvitations: { type: boolean, default: true }
         employeeHealth: { type: boolean, default: true }
-        pipelineHealth: { type: boolean, default: true }
+        pipelineHealth: { type: boolean, default: false }
         hostHealth: { type: boolean, default: true }
         emailNotifications:
           type: boolean

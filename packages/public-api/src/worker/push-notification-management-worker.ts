@@ -157,7 +157,7 @@ const DEFAULT_PUSH_NOTIFICATION_PREFERENCES: PushNotificationPreferences = {
   reviews: true,
   teamInvitations: true,
   employeeHealth: true,
-  pipelineHealth: true,
+  pipelineHealth: false,
   hostHealth: true,
   emailNotifications: false,
 };

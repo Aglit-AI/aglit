@@ -474,7 +474,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         query.set('settings', 'pipelines');
         for (const [key, value] of Object.entries(pipelineTarget)) if (value) query.set(key, value);
       } else if (reference?.taskId) query.set('taskId', reference.taskId);
-      const preferenceCategory: 'taskUpdates' | 'pipelineHealth' = input.event === 'started' || input.event === 'repaired' ? 'taskUpdates' : 'pipelineHealth';
+      const preferenceCategory = 'pipelineHealth' as const;
       const data={employeeId:owner.employeeId,deviceId:owner.deviceId,...(reference?.taskId?{taskId:reference.taskId}:{}),...(reference?.sessionId?{sessionId:reference.sessionId}:{}),...pipelineTarget,preferenceCategory,deepLink:`${APP_SCHEME}://dashboard?${query}`};
       const summary = input.summary?.replace(/\s+/g, ' ').trim().slice(0, 300);
       const title='Pipeline repair '+(labels[input.event]||labels.blocked);
