@@ -89,6 +89,7 @@ import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator';
 import { isViteDevRuntimeAssetPath } from './utils/vite-dev-proxy-paths';
 import { configureRemoteAccessServerTimeouts } from './utils/remote-access-server-timeouts';
 import { isLoopbackRequestHost } from './utils/loopback-request-host';
+import { acceptRelay, relayPath } from './services/remote/peer-stream-relay';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
 
@@ -2575,8 +2576,13 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
         const url = new URL(request.url || '', `http://${request.headers.host}`);
         const pathname = url.pathname;
 
+        if (pathname === relayPath) {
+          acceptRelay(request, socket, head);
+          return;
+        }
+
         if (pathname === REMOTE_ACCESS_API_PREFIX + '/ssh/stream') {
-          // Only the one-use WireGuard listener accepts signed upgrades.
+          // Only the pending offer’s pinned TLS listener accepts signed upgrades.
           socket.end('HTTP/1.1 410 Gone\r\nConnection: close\r\n\r\n');
           return;
         }

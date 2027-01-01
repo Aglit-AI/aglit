@@ -1,4 +1,5 @@
 import { generateKeyPair, randomBytes } from 'node:crypto';
+import { offerRelay } from './peer-stream-relay';
 import { Socket } from 'node:net';
 import { createServer } from 'node:https';
 import { promisify } from 'node:util';
@@ -69,11 +70,12 @@ export async function offerPeerStream(tunnelId: string, peerKey: string) {
       const bound = server.address();
       if (!bound || typeof bound === 'string') throw Error('No local listener');
       const helper = await startWireGuard({peerKey,localPort:bound.port});
+      const relay = offerRelay(bound.port);
       const endpoints = addresses.map(address => ({address,port:helper.port}));
       return {
-        route:{certificate:keys.cert,endpoints,publicKey:helper.publicKey},
-        close:() => { if (server.listening) server.close(); helper.close(); },
-        claim:() => { if (server.listening) server.close(); },
+        route:{relayTicket:relay?.ticket,certificate:keys.cert,endpoints,publicKey:helper.publicKey},
+        close:() => { relay?.release(); if (server.listening) server.close(); helper.close(); },
+        claim:() => { relay?.release(); if (server.listening) server.close(); },
       };
     } catch (error) {
       if (server.listening) server.close();

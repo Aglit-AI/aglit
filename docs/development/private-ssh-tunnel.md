@@ -23,9 +23,13 @@ pinned TLS leaf before the signed upgrade. No signed operation is retried.
 
 The initial endpoints cover a connected private IPv4 subnet and reachable
 global IPv6. No IPv4 NAT traversal service is configured for WireGuard.
-Blocked UDP fails closed. Check Local Network permissions and permit Aglit and
+On Staging, updated desktops may fall back before signing to the authenticated
+device WebSocket relay when the direct helper fails. A single-use random ticket
+from the encrypted open binds the first binary frame to the pending loopback
+TLS listener. The client still pins the leaf before sending the session or signed
+upgrade. This requires a reachable Staging gateway. All other clients fail closed. Check Local Network permissions and permit Aglit and
 its aglit-wireguard helper on trusted private networks. Avoid opening SSH or
-SMB to the Internet. The gateway and the general WebSocket listener refuse
+SMB to the Internet. The gateway and the general WebSocket listener refuse bare SSH
 stream upgrades. There is no Serve fallback. Other services including account
 signaling and browser video have separate transports.
 

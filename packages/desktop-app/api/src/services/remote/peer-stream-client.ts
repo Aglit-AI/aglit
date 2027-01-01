@@ -13,11 +13,14 @@ export function peerTls(certificate: string) {
   };
 }
 
-export async function selectPeerStream(route: PeerRoute | undefined, secret:string) {
+export async function selectPeerStream(route: PeerRoute | undefined, secret:string, fallback?: (ticket: string) => Promise<number>) {
   if (!route || typeof route.certificate!=='string' || route.certificate.length>4096 ||
       !Array.isArray(route.endpoints) || !route.endpoints.length || route.endpoints.length>4 ||
       !/^[a-f0-9]{64}$/.test(route.publicKey)) throw Error('Both devices need the WireGuard update.');
   peerTls(route.certificate);
-  const helper = await startWireGuard({secret,offer:route});
+  const helper = await startWireGuard({secret,offer:route}).catch(async error => {
+    if (!fallback || !route.relayTicket) throw error;
+    return {port: await fallback(route.relayTicket)};
+  });
   return {origin:'https://127.0.0.1:'+helper.port,certificate:route.certificate};
 }
