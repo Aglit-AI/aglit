@@ -37,6 +37,10 @@ $defs:
           create:
             actionLabel: Task Create
             resolvedToolId: p1_task
+      project_id:
+        type: string
+        minLength: 1
+        description: Optional project ID or ticket to help locate the folder. Omit for discovery. Does not grant access or override a synced workspace.
       complexity:
         type: string
         enum: [low, medium, high]

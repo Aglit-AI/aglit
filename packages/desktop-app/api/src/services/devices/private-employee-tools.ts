@@ -13,7 +13,7 @@ import type { EnrollmentTeam } from '../remote/remote-client-enrollment';
 import { omitToolExecutionEnvelope } from '../tool/tool-input-schema-validation';
 import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
 import { readReassignmentProject } from './task-reassignment-project';
-import { REQUIRED_SYNCED_PROJECT_ARGUMENT } from './employee-task-project-binding';
+import { REQUIRED_SYNCED_PROJECT_ARGUMENT, withProjectHint } from './employee-task-project-binding';
 import { readTaskReassignment } from './task-reassignment-state';
 import { reassignedTaskCancelId } from '../agent/delegated-task-cancel';
 import { PRIVATE_EMPLOYEE_TASK_APPROVAL_META, TEAMMATE_APPROVAL_ACTIONS } from '../task/teammate-approval-authority';
@@ -272,7 +272,7 @@ export async function executePrivateEmployeeTool(storage: FileStorageManager, em
   if (employee.local || !employee.fingerprint) throw Error('A remote private employee is required');
   const delegatedCreate = name === 'p1_task' && args.action === 'create';
   // The source runtime owns the approval prompt and its chat assets.
-  const forwarded = delegatedCreate ? omitToolExecutionEnvelope(args) : { ...args };
+  const forwarded = delegatedCreate ? omitToolExecutionEnvelope(withProjectHint(args)) : { ...args };
   forwarded.x_aglit_ai_tool_reason = args.x_aglit_ai_tool_reason ??
     `Run ${name} for the requested cross-employee operation`;
   const audience = delegatedCreate
