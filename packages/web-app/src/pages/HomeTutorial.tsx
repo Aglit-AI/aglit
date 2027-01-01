@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { HomeNextSection } from '../components/HomeHeroActions';
+import doors from './tutorial/moffitt-doors.png';
 import glade from './world-memorial-glade.jpg';
 import progress from './tutorial/team-progress.png';
 import street from './tutorial/world-street.jpg';
@@ -67,7 +68,7 @@ function WorldBriefs() {
 
 const fixes = [
   { name: 'Map', agent: 'Mike', device: 'MacBook Pro', image: map, request: 'The Sather Tower pin drops me behind the building. Move it to the entrance.', result: 'The pin now leads to the front steps. I checked it from the campus map.' },
-  { name: 'Doors', agent: 'Iris', device: 'Windows PC', image: glade, request: 'I get stuck walking out of the library. Clear the doorway.', result: 'I walked through the entrance in both directions without getting stuck.' },
+  { name: 'Doors', agent: 'Iris', device: 'Windows PC', image: doors, request: 'I get stuck walking out of Moffitt Library. Clear the doorway.', result: 'I walked through the entrance in both directions without getting stuck.' },
   { name: 'Flight', agent: 'Milly', device: 'Mac mini', image: balloon, request: 'The balloon controls disappear when I step into the basket. Keep them visible.', result: 'The prompt stays visible in the basket and clears when you step out.' },
 ];
 
