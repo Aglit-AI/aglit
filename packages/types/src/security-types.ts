@@ -1,3 +1,13 @@
+// Only these chat-scoped categories can request a live desktop banner.
+export const desktopChatCategories = [
+  'taskCreated', 'taskCompleted', 'taskUpdates', 'todoCompleted', 'todoCancelled',
+  'approvals', 'clarifications', 'chatReplies', 'stalledChats', 'reviews',
+] as const;
+export type DesktopChatCategory = typeof desktopChatCategories[number];
+export function isDesktopChatCategory(value: unknown): value is DesktopChatCategory {
+  return typeof value === 'string' && desktopChatCategories.some(key => key === value);
+}
+
 export type RemoteSessionStatus = 'active' | 'revoked' | 'expired';
 
 export interface RemoteSessionLocation {

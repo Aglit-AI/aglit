@@ -1,4 +1,4 @@
-import { buildNativeChatSessionLink, buildNativeEmployeeChatLink, readChatSessionTarget } from '@aglit-ai/types';
+import { buildNativeChatSessionLink, buildNativeEmployeeChatLink, isDesktopChatCategory, readChatSessionTarget } from '@aglit-ai/types';
 import { employeeStoragePath } from '@aglit-ai/runtime-api/node/identity/installed-employee-identity';
 import type { StoredSquadCreationScope } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveCurrentNotificationSessionScope, resolveLocalAttentionOwner } from './notification-session-scope';
@@ -1324,19 +1324,28 @@ export class PushNotificationService {
     preparedBatches?: readonly RelayBatch[]
   ): Promise<ChatAttentionData | null> {
     const attention = await publishChatAttention(payload, sensitivePayload, recipientEmails);
-    if (attention && recipientEmails.length) {
+    // Only actual push requests carry prepared batches. In-app-only events
+    // (including opening a chat window) must never become OS notifications.
+    const category = payload.data?.preferenceCategory;
+    const desktopCategory = preparedBatches && isDesktopChatCategory(category) ? category : undefined;
+    const target = readChatSessionTarget(payload.data ?? {});
+    const route = attention ?? (desktopCategory && target && payload.data?.eventId ? {
+      ...target, eventId: payload.data.eventId, createdAt: payload.data.createdAt || new Date().toISOString(),
+      attentionKind: 'open_window' as const,
+    } : null);
+    if (route && recipientEmails.length) {
       // Commit private contents before account history can make this event visible.
-      await persistNotificationPresentation(this.storageManager, {
+      if (attention) await persistNotificationPresentation(this.storageManager, {
         mode: 'relay', timestamp: attention.createdAt,
         recipients: [...recipientEmails], presentation: attention,
       });
       try {
         const { RemoteAccessService } = await import('./remote-access-service');
         const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
-        if (sourceDeviceId !== attention.deviceId) throw new Error('Attention source device differs');
+        if (sourceDeviceId !== route.deviceId) throw new Error('Attention source device differs');
         const client = createDesktopPublicApiClient();
         // Never relay conversation text, titles, asset URLs or action credentials.
-        const { employeeId, sessionId, deviceId, eventId, createdAt, attentionKind } = attention;
+        const { employeeId, sessionId, deviceId, eventId, createdAt, attentionKind } = route;
         const batches = preparedBatches ?? (await this.sessionRelayAudience(employeeId, sessionId)).batches([...recipientEmails]);
         for (const batch of batches) {
           const input = {
@@ -1344,12 +1353,18 @@ export class PushNotificationService {
             attention: { employeeId, sessionId, deviceId, eventId, createdAt, attentionKind },
           };
           const url = client.resolveUrl('/users/me/push/attention', input);
-          const body = JSON.stringify(input);
-          const response = await fetch(url, {
+          const post = (body: string) => fetch(url, {
             method: 'POST', body, signal: AbortSignal.timeout(NOTIFICATION_RELAY_TIMEOUT_MS),
             headers: { 'Content-Type': 'application/json',
               ...batch.headers, ...this.createRelayAuthHeaders(url, 'POST', body, null, sourceDeviceId) },
           });
+          let response = await post(JSON.stringify(desktopCategory
+            ? { ...input, desktopCategory, desktopOnly: !attention } : input));
+          // Older servers reject unknown fields before publishing anything.
+          if (response.status === 400 && desktopCategory && attention) {
+            await response.body?.cancel();
+            response = await post(JSON.stringify(input));
+          }
           if (!response.ok) {
             // The gateway answers with a short fixed reason; without it a refusal cannot be told apart.
             const refusal = await response.json().catch(() => null) as { error?: unknown } | null;

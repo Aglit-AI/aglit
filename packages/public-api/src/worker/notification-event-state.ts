@@ -172,7 +172,16 @@ export class UserNotificationEventState {
       if (!record || !isLiveAttention(record) || !record.attention || !Number.isFinite(Date.parse(record.createdAt))) {
         return new Response('Invalid notification event', { status: 400 });
       }
-      this.broadcast(record);
+      // Desktop frames are live only. Never store them in audit replay or
+      // include a title, conversation text, link or approval capability.
+      const { desktopCategory, desktopOnly, ...chat } = record as PushNotificationAuditRecord & {
+        desktopCategory?: string; desktopOnly?: boolean;
+      };
+      if (desktopCategory) {
+        const data = JSON.stringify({ ...chat.attention, category: desktopCategory, createdAt: chat.createdAt });
+        this.broadcastFrame('event: desktop_notification\ndata: ' + data + '\n\n');
+      }
+      if (!desktopOnly) this.broadcast(chat);
       return new Response(null, { status: 204 });
     }
     if (url.pathname !== '/events') return new Response(null, { status: 404 });

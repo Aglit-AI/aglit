@@ -1,4 +1,4 @@
-import { buildNativeChatSessionLink, readChatSessionTarget } from '@aglit-ai/types';
+import { buildNativeChatSessionLink, isDesktopChatCategory, readChatSessionTarget } from '@aglit-ai/types';
 import { parseNotificationHistoryCursor } from './notification-history-index';
 import { persistNotificationAuditRecord } from './notification-history-delivery';
 import type {
@@ -1122,7 +1122,12 @@ export const createPushNotificationManagementWorker = (
     if (!user?.id || !source) return c.json({ error: 'Signed original device required' }, 403);
     const body = await c.req.json().catch(() => null);
     const attention = body?.attention;
-    if (!body || Object.keys(body).some(key => !['recipientEmails', 'attention'].includes(key)) ||
+    const category: unknown = body?.desktopCategory;
+    const desktopOnly = body?.desktopOnly === true;
+    if (!body || Object.keys(body).some(key => !['recipientEmails', 'attention', 'desktopCategory', 'desktopOnly'].includes(key)) ||
+        (category !== undefined && !isDesktopChatCategory(category)) ||
+        (body.desktopOnly !== undefined && typeof body.desktopOnly !== 'boolean') ||
+        (desktopOnly && category === undefined) ||
         !Array.isArray(body.recipientEmails) || body.recipientEmails.length === 0 ||
         body.recipientEmails.length > 50 ||
         body.recipientEmails.some((email: unknown) => typeof email !== 'string' ||
@@ -1165,9 +1170,26 @@ export const createPushNotificationManagementWorker = (
       attempts: [],
       attention,
     };
-    const eventBody = JSON.stringify(record);
+    // Existing Console attention stays independent of OS preferences.
+    // Only project a banner for this verified recipient, never for an entire team.
+    const desktopSource = isDesktopChatCategory(category)
+      ? (assigned ?? await resolveVerifiedNotificationSource(c.env, source.deviceId).catch(() => null))
+      : null;
     try {
       await Promise.all(recipients.map(async recipient => {
+        let allowDesktop = false;
+        if (desktopSource !== null && isDesktopChatCategory(category)) {
+          try {
+            const stored = await c.env.PUSH_DEVICES.get(PUSH_NOTIFICATION_PREFERENCES_PREFIX + recipient.userId);
+            const prefs = normalizePushNotificationPreferences(stored ? JSON.parse(stored) : null);
+            allowDesktop = prefs[category] && !disabledNotificationPreference(prefs, desktopSource, record.type);
+          } catch {
+            // An unreadable preference must not enable a banner or block the Console.
+            console.warn('[Notifications] Desktop preferences unavailable');
+          }
+        }
+        if (desktopOnly && !allowDesktop) return;
+        const eventBody = JSON.stringify(allowDesktop ? { ...record, desktopCategory: category, desktopOnly } : record);
         const stream = notificationEventStub(c.env, recipient.userId);
         const response = await stream?.fetch('https://notification-events.internal/attention', {
           method: 'POST',

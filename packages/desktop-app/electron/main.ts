@@ -12270,6 +12270,10 @@ if (shouldRunRuntimeSupervisor) {
       }
       servicesInitialized = true;
       initializeMiniComputerCli(interruptedComputerUseChats, readComputerUseTransportStatus);
+      if (isComputerUse() && (process.platform === 'darwin' || process.platform === 'win32')) {
+        const { startTeamNotifications } = await import('./team-notifications');
+        app.once('will-quit', startTeamNotifications(container.resolve<FileStorageManager>('StorageManager')));
+      }
       initializeRemoteSecurityWindow(container.resolve(RemoteSessionService), path.join(__dirname, 'remote-security-preload.js'), async () => {
         const settings = container.resolve(SystemSettingsService);
         const { remoteAccessDeviceId } = await settings.getSettings();
