@@ -6259,7 +6259,7 @@ function ResolvedRemoteChatPage({
             }
             hideHeader={embeddedPanel || Boolean(sessionIdParam)}
             headerOverride={
-              compactDockChat ? ({ settingsId, blank }) => {
+              compactDockChat ? ({ settingsId, blank, modelPicker }) => {
                 const desktop = floatingChatViewport && !isMobileEmbed;
                 const chooseRecipient = desktop && blank && !compactDockChat.taskId && !compactDockChat.hasExplicitTitle;
                 return <div className="shrink-0">
@@ -6271,6 +6271,7 @@ function ResolvedRemoteChatPage({
                     }
                     onNewRecipient={chooseRecipient ? expandMiniChat : undefined}
                     settingsId={desktop ? settingsId : null}
+                    modelPicker={chooseRecipient ? modelPicker : undefined}
                     onBack={floatingChatViewport ? undefined : handleBackCompactChat}
                   />
                 </div>;

@@ -97,6 +97,7 @@ export type ChatDialogProps = {
   headerOverride?: ReactNode | ((controls: {
     settingsId: string | null;
     blank: boolean;
+    modelPicker?: import('../shared/ChatModelPicker').ChatModelPickerProps;
   }) => ReactNode);
   /**
    * Dialog layout preset.
