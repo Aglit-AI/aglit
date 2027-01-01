@@ -2253,8 +2253,7 @@ ${proof.length} proof ${proof.length === 1 ? 'attachment' : 'attachments'}. Open
         pipelineId: input.pipelineId, pipelineRunId: input.runId,
         pipelineAttemptId: input.attemptId, pipelineNodeKey: input.nodeKey,
         eventId: reservation.storageKey, createdAt: input.completedAt,
-        // Failures use their own preference when routine task updates are disabled.
-        preferenceCategory: outcome === 'succeeded' ? 'taskUpdates' as const : 'pipelineHealth' as const,
+        preferenceCategory: 'pipelineHealth' as const,
         deepLink: input.deepLink,
       };
       const results = await this.sendToUser(null,

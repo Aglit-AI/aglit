@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import {
   DEFAULT_USER_NOTIFICATION_PREFERENCES,
   type UserNotificationPreferences,
   cacheUserNotificationPreferences,
+  pipelinePreferenceKey,
 } from '../../config/notificationPreferences';
 import { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 import {
@@ -35,7 +37,7 @@ const PUSH_NOTIFICATION_PREFERENCE_OPTIONS: Array<{
   { key: 'reviews', label: 'Ready for review', description: 'Finished work waiting for review.' },
   { key: 'teamInvitations', label: 'Team invitations', description: 'Invitations to join a team.' },
   { key: 'employeeHealth', label: 'Employee unavailable', description: 'A team employee has been unreachable for several minutes.' },
-  { key: 'pipelineHealth', label: 'Release needs attention', description: 'A release is held, failed or cancelled.' },
+  { key: 'pipelineHealth', label: 'Pipeline notifications', description: 'Run results, release issues and automatic repairs.' },
   { key: 'hostHealth', label: 'Computer under pressure', description: 'Memory or load pressure may interrupt work.' },
   { key: 'taskCreated', label: 'Task created', description: 'When a new task is created.' },
   { key: 'taskCompleted', label: 'Task completed', description: 'Final task responses.' },
@@ -55,6 +57,7 @@ const PUSH_NOTIFICATION_PREFERENCE_OPTIONS: Array<{
 const settingsPublicApiClient = createDesktopPublicApiClient();
 
 export function NotificationPreferencesSettings() {
+  const queryClient = useQueryClient();
   const [preferences, setPreferences] = useState(DEFAULT_USER_NOTIFICATION_PREFERENCES);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -123,6 +126,9 @@ export function NotificationPreferencesSettings() {
       });
       if (response?.preferences) {
         setPreferences(cacheUserNotificationPreferences(response.preferences));
+      }
+      if (key === 'pipelineHealth') {
+        void queryClient.invalidateQueries({ queryKey: pipelinePreferenceKey });
       }
     } catch (saveError) {
       setPreferences(previous);
