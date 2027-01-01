@@ -354,7 +354,7 @@ export function HomeProductTour({ onRequestDemo }: HandoffProps) {
         <HomeNextSection {...tourChapters.pipelines} />
       </section>
       <HomeTourPipelines title={tourChapters.pipelines.label}>
-        <HomeNextSection id="relay" label="What the relay sees" />
+        <HomeNextSection id="tutorial" label="Tutorial" />
       </HomeTourPipelines>
     </section>
   );
