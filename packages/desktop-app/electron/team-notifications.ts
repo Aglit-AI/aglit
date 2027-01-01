@@ -22,6 +22,38 @@ const messages: Record<DesktopChatCategory, string> = {
 const validId = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 const maxAge = 10 * 60_000;
 
+function previewText(value: unknown, limit: number): string {
+  return typeof value === 'string' ? Array.from(value.replace(
+    /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' '
+  ).trim()).slice(0, limit).join('') : '';
+}
+
+// Only request the saved presentation. The source rechecks the viewer and
+// recipient list over the encrypted channel. This never marks the chat read.
+async function preview(storage: FileStorageManager,
+  target: NonNullable<ReturnType<typeof readChatSessionTarget>>, eventId: string) {
+  if (!validId.test(eventId)) return;
+  const { deviceId, employeeId, sessionId } = target;
+  const signal = AbortSignal.timeout(6000);
+  const { requestNativeWorkspace } = await import('../api/src/services/devices/native-workspace-request');
+  const response = await requestNativeWorkspace(storage, {
+    target_device_id: deviceId,
+    operation: {
+      operationId: 'getChatNotificationPresentation',
+      pathParams: { sessionId, eventId },
+      query: { deviceId, employeeId },
+    },
+  }, async () => { throw Error('Remote notification required'); }, signal);
+  if (!response.ok || signal.aborted) return;
+  const content = await response.json() as { title?: unknown; body?: unknown };
+  const body = previewText(content.body, 300);
+  if (body && !signal.aborted) return { title: previewText(content.title, 90), body };
+}
+
+function xmlText(text: string) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 export function startTeamNotifications(storage: FileStorageManager): () => void {
   if (!Notification.isSupported()) return () => {};
   const seen = new Set<string>();
@@ -48,16 +80,24 @@ export function startTeamNotifications(storage: FileStorageManager): () => void 
     const current = async () => await isCurrentNotificationScope(storage, scope) &&
       !disposed && local === getLocalSessionDeviceId();
     if (!await current()) return;
-    // Device labels come only from this account's roster. Do not fetch private
-    // chat text or accept a URL from the sender, even for an actionable alert.
-    const devices = await readEnrolledAccountDevices(storage, AbortSignal.timeout(5000)).catch(() => []);
-    const label = devices.find(device => device.deviceId === target.deviceId)?.deviceName
-      ?.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 70);
+    const deadline = AbortSignal.timeout(6500);
+    const [devices, details] = await Promise.all([
+      readEnrolledAccountDevices(storage, AbortSignal.timeout(5000)).catch(() => []),
+      Promise.race([
+        preview(storage, target, eventId).catch(() => undefined),
+        new Promise<undefined>(resolve => deadline.addEventListener('abort', () => resolve(undefined), { once: true })),
+      ]),
+    ]);
+    const label = previewText(devices.find(device => device.deviceId === target.deviceId)?.deviceName, 70);
     if (!await current() || time < Date.now() - maxAge) return;
+    const title = [label || 'Aglit', details?.title].filter(Boolean).join(' · ');
+    const body = details?.body || messages[category];
     const banner = new Notification({
-      title: label ? 'Aglit · ' + label : 'Aglit',
-      body: messages[category],
-      silent: false,
+      title, body, silent: false,
+      ...(process.platform === 'win32' ? {
+        toastXml: '<toast duration="long"><visual><binding template="ToastGeneric"><text>' +
+          xmlText(title) + '</text><text>' + xmlText(body) + '</text></binding></visual></toast>',
+      } : {}),
     });
     active.add(banner);
     const release = () => { active.delete(banner); };
