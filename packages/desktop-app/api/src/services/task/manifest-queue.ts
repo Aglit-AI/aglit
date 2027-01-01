@@ -14,15 +14,17 @@ import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import {isolateTaskRun,listTaskGroups} from './task-slots';
 
 type Storage = FileStorageManager;
-type Config = {project:string;owners:string[];teamGroup:string;employeeGroup:string};
+type Config = {project:string;owners:string[];teamGroup:string;employeeGroup:string;notifications?:boolean;require_review?:boolean};
 const hash=(...parts:unknown[])=>createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const valid=(id:unknown):id is string=>typeof id==='string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(id);
 function header(raw:string):Config {
-  const {project,owners,teamGroup,employeeGroup}=JSON.parse(raw);
+  const {project,owners,teamGroup,employeeGroup,notifications,require_review}=JSON.parse(raw);
   if(![project,teamGroup,employeeGroup].every(valid)||!Array.isArray(owners)||!owners.length||
      owners.length>128||!owners.every(valid)||new Set(owners).size!==owners.length)
     throw Error('A project, distinct owner IDs and both existing groups are required');
-  return {project,owners,teamGroup,employeeGroup};
+  if([notifications,require_review].some(v=>v!==undefined&&typeof v!=="boolean"))
+    throw Error("Expected boolean notification and review preferences");
+  return {project,owners,teamGroup,employeeGroup,notifications,require_review};
 }
 // Allow the project-local workspace only at this exact root. Keep the full
 // relative path for ownership and deduplication, and validate every child.
@@ -255,7 +257,9 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         const {name,message,output,site,scope,key}=JSON.parse(body);
         const description='Project '+c.project+' / '+site+' / '+scope+' / '+key+'\nWrite only '+output+'.\n'+message;
         const args={action:'create',status:'active',name,description,teamConcurrencyId:c.teamGroup,
-          employeeConcurrencyId:c.employeeGroup};
+          employeeConcurrencyId:c.employeeGroup,
+          ...(c.notifications!==undefined?{notifications:c.notifications}:{}),
+          ...(c.require_review!==undefined?{require_review:c.require_review}:{})};
         let attempted=false;
         try{
           await original(storage,ctx,id,c);
