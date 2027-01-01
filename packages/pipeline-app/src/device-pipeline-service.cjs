@@ -653,6 +653,21 @@ function createDevicePipelineService(options = {}) {
       }});
     return {reusableSource:true,retainedWorktree:result.reused,layout:result.layout,sourceCommit:result.sourceCommit,inputsSha256:result.inputsSha256};
   }
+  // A remote shell command is bound to its frozen definition. The runner
+  // prepares its own checkout. Keep the full sourcePaths in the run so a
+  // local owner can materialize the original inputs before executing.
+  async function controllerPaths(value) {
+    const {sourcePaths,nodes,configPath}=value;
+    if(sourcePaths.length!==1||sourcePaths[0]!=='.'||!configPath||!nodes.length||
+      !options.executionAdapter?.requiresRemote||
+      !nodes.every(node=>node.employeeId&&node.shellCommand&&!node.agent&&!node.acceptance))return sourcePaths;
+    for(const node of nodes){
+      try{
+        if(!await options.executionAdapter.requiresRemote({pipelineId:value.id,node:clone(node)}))return sourcePaths;
+      }catch{return sourcePaths;}
+    }
+    return [configPath];
+  }
   async function admit(value) {
     if(state.controllerDrain)return;
     if(closed)return;
@@ -692,7 +707,8 @@ function createDevicePipelineService(options = {}) {
     if(laneHeld(buildDirectory))return wait('Waiting for an earlier run\'s local step to release the build source');
     const previous=await previousCompletedRun(value);
     let sourceReuse;
-    try{sourceReuse=await prepareBuildSource(record,buildDirectory,value.sourceCommit,value.sourcePaths,value.id+'-source-'+value.configRevision.slice(0,8));}
+    const paths=await controllerPaths(value);
+    try{sourceReuse=await prepareBuildSource(record,buildDirectory,value.sourceCommit,paths,value.id+'-source-'+value.configRevision.slice(0,8));}
     catch(error){if(error.nativeClosureUnconfirmed){value.preparationHold='Original source preparation custody is unconfirmed; preserve and reconcile it before admitting another source';save();}throw error;}
     delete value.lastError;delete value.waitReason;
     const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
@@ -1390,6 +1406,14 @@ function createDevicePipelineService(options = {}) {
     // step is still unclosed in the same directory.
     if(!remote&&run.cacheReuse?.source?.layout==='reusable-v1'&&!run.imported&&!run.historicalOnly){
       let head='';try{head=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();}catch{/* Prepared below. */}
+      // A different run can leave the same commit with a narrower sparse
+      // checkout. HEAD alone cannot establish that all local inputs exist.
+      if(head===run.sourceCommit&&!node.branch&&run.sourcePaths.length===1&&run.sourcePaths[0]==='.'){
+        try{
+          const receipt=require('./pipeline-build-source.cjs').readBuildSourceReceipt(buildDirectory);
+          if(receipt.inputsSha256!==digest(JSON.stringify(run.sourcePaths)))head='';
+        }catch{head='';}
+      }
       if(head!==run.sourceCommit){
         if(laneHeld(buildDirectory,run.id)){command.waitReason='Waiting for another run to release this build source';command.capacityRetryAt=Date.now()+30000;saveRun(run);return;}
         try{await prepareBuildSource(repo(run.repositoryId),buildDirectory,run.sourceCommit,run.sourcePaths,
