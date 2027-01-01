@@ -47,7 +47,12 @@ export async function permitsSignedPeerRequest(
   const agentList = url.pathname === '/remote-access/api/agents';
   const agentToolEmployee = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/.exec(url.pathname)?.[1];
   const reassignment = url.pathname === '/remote-access/api/models/task-reassignments';
-  const employeeRoute = agentList || Boolean(agentToolEmployee) || reassignment;
+  // The destination checks both chat access and the saved notification audience.
+  // Admit only the signed, bodyless presentation read, never a general chat read.
+  const presentation = /^\/remote-access\/api\/chats\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\/notification-presentation\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(url.pathname);
+  if (presentation && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(query.get('employeeId') ?? ''))
+    return deny('employee_mismatch');
+  const employeeRoute = presentation || agentList || Boolean(agentToolEmployee) || reassignment;
   const relay = url.pathname === '/remote-access/api/peer/transport';
   if (relay && (env.ENVIRONMENT !== 'staging' || url.hostname !== 'staging.aglit.ai' ||
       request.headers.get('upgrade')?.toLowerCase() !== 'websocket')) return deny('relay_shape');
@@ -82,11 +87,11 @@ export async function permitsSignedPeerRequest(
       (bootstrap || providerSync || employeeRoute || catalog || projectTunnel);
     if (target.ownerUserId !== ownerId && !teammate) return deny('target_other_account');
     if ((!bootstrap && !catalog && !providerSync && !projectTunnel && !ownerTunnel && !employeeRoute) ||
-        request.method !== (agentList || relay ? 'GET' : 'POST') ||
+        request.method !== (agentList || presentation || relay ? 'GET' : 'POST') ||
         (!relay && request.headers.has('upgrade')) ||
         query.get('deviceId') !== targetId ||
         (bootstrap && request.headers.get('x-aglit-bootstrap-version') !== '2')) return deny('route_or_method');
-    const keys = ['deviceId', ...(projectTunnel ? ['projectOnly'] : []), ...(agentToolEmployee ? ['employeeId'] : [])];
+    const keys = ['deviceId', ...(projectTunnel ? ['projectOnly'] : []), ...(agentToolEmployee || presentation ? ['employeeId'] : [])];
     if ([...query.keys()].length !== keys.length || keys.some(key => !query.get(key))) return deny('query_shape');
     if (agentToolEmployee && decodeURIComponent(agentToolEmployee) !== query.get('employeeId')) return deny('employee_mismatch');
     let teamRefusal = 'no_shared_team';
@@ -96,7 +101,7 @@ export async function permitsSignedPeerRequest(
       : currentSharedDeviceTeam(env, source, target, refused)))
       return deny(teamRefusal);
     let body = {};
-    if (agentList || relay) {
+    if (agentList || presentation || relay) {
       if (request.body) return deny('body_unexpected');
     } else {
       const reader = request.clone().body?.getReader();

@@ -20,6 +20,7 @@ const messages: Record<DesktopChatCategory, string> = {
 };
 
 const validId = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+const previewTimeoutMs = 25_000;
 const maxAge = 10 * 60_000;
 
 function previewText(value: unknown, limit: number): string {
@@ -34,7 +35,7 @@ async function preview(storage: FileStorageManager,
   target: NonNullable<ReturnType<typeof readChatSessionTarget>>, eventId: string) {
   if (!validId.test(eventId)) return;
   const { deviceId, employeeId, sessionId } = target;
-  const signal = AbortSignal.timeout(6000);
+  const signal = AbortSignal.timeout(previewTimeoutMs);
   const { requestNativeWorkspace } = await import('../api/src/services/devices/native-workspace-request');
   const response = await requestNativeWorkspace(storage, {
     target_device_id: deviceId,
@@ -80,7 +81,7 @@ export function startTeamNotifications(storage: FileStorageManager): () => void 
     const current = async () => await isCurrentNotificationScope(storage, scope) &&
       !disposed && local === getLocalSessionDeviceId();
     if (!await current()) return;
-    const deadline = AbortSignal.timeout(6500);
+    const deadline = AbortSignal.timeout(previewTimeoutMs + 500);
     const [devices, details] = await Promise.all([
       readEnrolledAccountDevices(storage, AbortSignal.timeout(5000)).catch(() => []),
       Promise.race([

@@ -50,6 +50,11 @@ import { taskCardIncidentScope } from '../../../../chat/chat-incidents';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveTaskContinuationSender } from '../../../../chat/task-continuation-sender';
+import { randomUUID } from 'node:crypto';
+import { readSessionUserTurnTimestamps } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+import { containsReservedAttribution } from '@aglit-ai/runtime-api/provider/prompt';
+import { saveFirstInput } from '../../../../chat/task-first-input';
+import { resolveAuthenticatedMessageAuthor, resolveLocalSdkMessageAuthor } from '../../../../chat/authenticated-message-author';
 import { FollowUpNotDeliveredError } from '../../../../chat/follow-up-delivery';
 import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
@@ -1108,7 +1113,7 @@ export class TaskTool extends BaseTool {
           (!args._nativeConsoleAuthority || args._nativeConsoleAuthority.canReadTask(task)) &&
           // Only explicit task or chat identifiers reach here; a follow-up to a completed or
           // cancelled task reopens it (continueTaskRun), so finished tasks stay candidates.
-          task.status !== 'draft' &&
+          (task.status !== 'draft' || (!!taskId && (args as Record<string, unknown>).send_follow_up !== false)) &&
           this.canReadTask(task, args)
       )
       .sort((a, b) => String(b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
@@ -2163,6 +2168,45 @@ this.notifyTaskCreated(
         'No accessible unfinished task matches every explicit task and chat session identifier; refusing to create a replacement task.';
     }
 
+    if (sendFollowUp && taskId && top?.employeeId && !runId &&
+        top.status !== 'completed' && top.status !== 'ready_for_review') {
+      const task = await this.resolveAccessibleTask(top.taskId, args);
+      const config = task?.sequence?.tool?.config;
+      if (task && !task.delegatedExecution && !task.reassignment && config?.toolId === 'p1_chat' &&
+          config.arguments?.action === 'send_message' && config.employeeId === top.employeeId &&
+          (!sessionId || task.chatSessionId === sessionId)) {
+        const storage = container.resolve(FileStorageManager);
+        const session = task.chatSessionId ?? top.chatSessionId;
+        const started = (candidate = session) => !!candidate && readSessionUserTurnTimestamps(
+          employeeStoragePath(PathManager.getUserDataPath(), top.employeeId!, 'sessions', candidate)
+        ).length > 0;
+        if (!started()) {
+          if (containsReservedAttribution(followUpMessage))
+            return this.createErrorResult('Sender attribution is set by the runtime.');
+          const sender = await resolveTaskContinuationSender(context,
+            id => (this.employeeManagementService ?? container.resolve(EmployeeManagementService)).getAgent(id),
+            resolveMessageOrigin);
+          const author = sender.author ?? (sender.userMetadata?.localSdkOperator
+            ? await resolveLocalSdkMessageAuthor(storage, await resolveMessageOrigin(context), context?.sessionId)
+            : await resolveAuthenticatedMessageAuthor(storage, sender.userMetadata?.remoteAuth?.userEmail));
+          await args._nativeConsoleAuthority?.assertCurrent();
+          if (saveFirstInput(task.id, top.employeeId, {
+            id: context?.id || randomUUID(), message: followUpMessage, attachments: [],
+            author: author ?? { kind: 'unknown', id: 'unknown', displayName: 'Unknown sender' },
+          }, started)) {
+            const rationale = 'Saved for the first run.';
+            return this.createSuccessResult({
+              success: true, action: 'continue', decision, selectedTaskId: task.id,
+              selectedTicketId: top.ticketId, followUpQueued: true, followUpDelivery: 'saved_for_first_run',
+              candidates, rationale,
+            }, rationale);
+          }
+        }
+      }
+    }
+    if (top?.status === 'draft') {
+      return this.createErrorResult('Draft follow-ups require an exact eligible task and no run selector.');
+    }
     if (decision === 'continued' && sendFollowUp && top?.chatSessionId && top.employeeId) {
       const continuedTask = await this.resolveAccessibleTask(top.taskId, args);
       if (!continuedTask) {

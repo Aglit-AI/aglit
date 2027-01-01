@@ -1212,6 +1212,23 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const queuePendingUserMessageHandler = createPendingChatMessageHandler({
     decrypt: decryptRemoteAccessBodyIfNeeded,
     resolveEmployeeId: (sessionId, employeeId) => resolveEmployeeIdForSession(sessionId, employeeId, storageManager),
+    resolveTaskAddress: async (address, employee, request, existing) => {
+      if (customerGuestConsoleReceipt(request) || getRestrictedTeamRole(request)) return null;
+      const { readSessionUserTurnTimestamps } = await import('@aglit-ai/runtime-api/node/conversations/session-timeline-log');
+      if (existing && readSessionUserTurnTimestamps(getAgentSessionPath(storageManager, existing, address, { ensureParent: false })).length)
+        return null;
+      const task = existing ? await taskService.resolveTaskBySessionId(address) :
+        await taskService.getTaskForLifecycle(address) ??
+        (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(address)
+          ? await taskService.resolveTaskByTicketId(address.toUpperCase())
+          : await taskService.resolveTaskBySessionId(address));
+      const config = task?.sequence?.tool?.config;
+      const owner = config?.employeeId;
+      if (!task || task.delegatedExecution || task.reassignment || config?.toolId !== 'p1_chat' ||
+          !owner || (employee && employee !== owner) || (existing && existing !== owner) ||
+          (existing && task.chatSessionId !== address)) return null;
+      return { taskId: task.id, employeeId: owner };
+    },
     executeTool: (toolId, args, context) => {
       if (!toolsProviderService) throw new Error('Chat tools are unavailable');
       return toolsProviderService.executeTool(toolId, args, context);

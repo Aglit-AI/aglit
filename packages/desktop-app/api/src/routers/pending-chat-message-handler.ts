@@ -28,6 +28,8 @@ export function createPendingChatMessageHandler(deps: {
     sessionId: string,
     explicitEmployeeId?: string
   ) => string | null;
+  resolveTaskAddress?: (address: string, employee: string | undefined, request: Request,
+    existing: string | null) => Promise<{ taskId: string; employeeId: string } | null>;
   executeTool: (
     toolId: string,
     args: Record<string, unknown>,
@@ -92,7 +94,9 @@ export function createPendingChatMessageHandler(deps: {
     ].find((value) => typeof value === 'string' && value.trim()) as
       | string
       | undefined;
-    const employeeId = deps.resolveEmployeeId(sessionId, explicitEmployeeId?.trim());
+    const existing = deps.resolveEmployeeId(sessionId, explicitEmployeeId?.trim());
+    const task = await deps.resolveTaskAddress?.(sessionId, explicitEmployeeId?.trim(), req, existing);
+    const employeeId = task?.employeeId ?? existing;
     if (!employeeId)
       return res.status(400).json({ error: 'Unknown chat session' });
     // Identity comes only from the authenticated middleware, never the request body.
@@ -136,6 +140,30 @@ export function createPendingChatMessageHandler(deps: {
       }
       const completionMode = body.completionMode ?? 'queued';
       const action = body.completionMode === undefined ? 'queue_message' : 'send_message';
+      if (task && verifiedSenderReceipt) {
+        return res.status(409).json({ error: 'Signed chat delivery requires the original session' });
+      }
+      if (task) {
+        const result = await deps.executeTool('p1_chat', {
+          action, employee_id: employeeId, task_id: task.taskId, message,
+          client_message_id: requestId, focus: false,
+          ...(action === 'queue_message' ? { resume_inactive_session: true } : { completion_mode: completionMode }),
+        }, {
+          id: requestId, employeeId, sessionId,
+          metadata: {
+            userInitiated: true, queuedComposerFollowUp: action === 'queue_message',
+            ...(isAuthenticatedLocalSdkRequest(req)
+              ? { localSdkOperator: true, ...(body.sourceSessionId ? { cliSourceSessionId: body.sourceSessionId } : {}) }
+              : {}),
+            ...(userEmail ? { remoteAuth: { userEmail } } : {}),
+          },
+        });
+        if (result.isError) return res.status(409).json({ error: 'Task did not accept this message' });
+        const savedForFirstRun = result._meta?.savedForFirstRun === true;
+        const receipt: ChatMessageAcceptanceReceipt = { requestId, employeeId, sessionId, action, completionMode };
+        return res.json({ success: true, sessionId, queued: true, resumed: false, receipt,
+          ...(savedForFirstRun ? { savedForFirstRun, message: 'Saved for the first run.' } : {}) });
+      }
       if (verifiedSenderReceipt) {
         if (completionMode !== 'queued' || !deps.admitVerifiedFollowUp) {
           return res.status(409).json({ error: 'Verified chat admission is unavailable for this send' });
