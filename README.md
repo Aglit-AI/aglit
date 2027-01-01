@@ -4,15 +4,15 @@
   </a>
 </p>
 
-<h1 align="center">AI agents work on your Mac or PC. You watch and take over from your phone.</h1>
+<h1 align="center">Aglit AI · Run your computers through your agent</h1>
 
 <p align="center">
-  Aglit is an open-core remote desktop for teams and their AI agents. Open any enrolled Mac or Windows PC from your phone or browser,<br>
-  give an agent work on it, answer its approvals and take control whenever you want. <i>The control plane for the SI era.</i>
+  <strong>Start with Claude, Grok or Codex.</strong> Ask your agent to set up Aglit, connect your computers and get to work.<br>
+  Follow progress from your phone or browser, approve requests and take control when you need to.
 </p>
 
 <p align="center">
-  <a href="#get-started"><b>Get started</b></a>
+  <a href="#start-with-your-agent"><b>Start with your agent</b></a>
   &nbsp;·&nbsp;
   <a href="https://aglit.ai/docs"><b>Docs</b></a>
   &nbsp;·&nbsp;
@@ -25,14 +25,31 @@
   <a href="https://aglit.ai"><b>Website</b></a>
 </p>
 
-<p align="center">
-  <b>Mac (Apple silicon):</b> <code>curl -fsSL https://aglit.ai/install.sh | sh</code><br>
-  <b>Windows x64 (PowerShell):</b> <code>irm -UseBasicParsing https://aglit.ai/install.ps1 | iex</code>
-</p>
+## Start with your agent
 
-<p align="center">
-  If this is useful, a star helps others find it.
-</p>
+Aglit is agent-first. The easiest way to get started is to open Claude Code,
+Grok, or Codex with terminal access on the Mac or PC you want to connect.
+Paste this into the chat.
+
+```text
+Set up Aglit on this computer. Read https://aglit.ai/docs/index.md
+and https://aglit.ai/skill.md. If Aglit is already installed, use it.
+Otherwise, install it for this operating system and run guided setup.
+Pause for me to sign in, choose a provider and approve permissions.
+Run aglit status --json, summarize what’s ready and open the Console.
+```
+
+Keep using the same chat to get work done. For example, once your computers
+are connected, ask your agent to compare them.
+
+> Check the Chrome version on each of my online computers. Give me a table
+> with the computer name, operating system and browser version. Flag any
+> computers you couldn’t reach. Don’t install or update anything.
+
+Your agent handles the commands and collects the results. You decide which
+computers to connect and whether to enable Remote Control and Project Sync.
+
+[Install manually](#use-the-hosted-service) · [Connect another agent](#use-aglit-from-your-coding-agent) · [Open the Console](https://console.aglit.ai)
 
 <p align="center">
   <a href="https://aglit.ai">
@@ -69,16 +86,14 @@ The full guide lives at **[aglit.ai/docs](https://aglit.ai/docs)**.
 
 ## Why Aglit
 
-Aglit connects a team's Macs, Windows PCs and phones into one shared workspace.
-Anyone on the team can open a shared machine from their own laptop, phone or
-browser, and hand work to agents that run on those machines.
+Give your agent a task in plain language. It can find the right computer,
+delegate work to agents on other machines, wait for them to finish and bring
+the results back to your chat.
 
-It is an open-core remote desktop built for teams whose AI agents do the
-work: a self-hosted alternative to TeamViewer, AnyDesk or Chrome Remote Desktop
-where an agent can use the computer and a person can watch and take over.
-
-Aglit is not tied to one AI company. Agents run on the model you choose:
-Claude, GPT, Grok, Gemini, a local model, or any model behind your own endpoint.
+Aglit combines those agents with an open-core remote desktop. Your team can
+watch the work live, answer an approval from a phone, or take over a shared
+Mac or Windows PC. You can use Claude, GPT, Grok, Gemini, a local model or
+your own model endpoint.
 
 <table>
   <tr>
@@ -176,11 +191,13 @@ without opening each chat.
   </picture>
 </p>
 
-1. **Install Aglit on each computer** you want to reach. Setup signs it in, names it and connects Chrome.
-2. **Open it from anywhere.** The Console in a browser, the phone app and the CLI all show the same computers and chats.
-3. **Hand work to an agent** on that computer. Watch it live, answer its approvals, or take control yourself.
+1. **Ask your agent to connect a computer.** Sign in and approve the access you want to grant.
+2. **Describe the outcome.** Your agent can work on one machine or split the task across several and collect the results.
+3. **Follow along from anywhere.** Open the Console or phone app to check progress, answer requests or take control.
 
 ## Get started
+
+[Ask your agent to handle setup](#start-with-your-agent) or follow the manual steps below.
 
 ### Use the hosted service
 
@@ -210,12 +227,9 @@ The full guide is at <https://aglit.ai/docs>.
 
 ### Use Aglit from your coding agent
 
-Setup adds an Aglit skill for Claude Code and Codex when they are on the
-computer. It teaches them to find your computers, send the same work to many of
-them, wait for results and read them. Restart the agent after setup, then ask
-it, for example, to check the Chrome version on all your computers. Gemini
-CLI, Grok and any other agent can read the same skill at
-<https://aglit.ai/skill.md>.
+Setup adds the Aglit skill to Claude Code and Codex when detected. Restart
+the agent to load it. For Grok, Gemini CLI or another agent with terminal
+access, ask it to read [the same skill](https://aglit.ai/skill.md).
 
 To add the skill yourself, without running setup, use the
 [skills](https://github.com/vercel-labs/skills) installer:
