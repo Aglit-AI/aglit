@@ -26,6 +26,7 @@ import {
   classifyWebRtcCandidatePair,
   createWebRtcPeerConnectionConfiguration,
   directIcePolicy,
+  readDesktopTailnetRetry,
   watchWebRtcTailnetPath,
   formatWebRtcDebugPayload,
   getWebRtcSelectedCandidatePairs,
@@ -3598,7 +3599,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           while (pendingViewerIceCandidates.length > 0) {
             const pendingCandidate = pendingViewerIceCandidates.shift();
-            const candidate = pendingCandidate ? applyIceCandidatePolicy(pendingCandidate) : null;
+            const candidate = pendingCandidate ? icePolicy.applyIceCandidatePolicy(pendingCandidate) : null;
             if (!candidate) {
               continue;
             }
@@ -4319,8 +4320,10 @@ export function RemoteDesktopWebRtcHostProvider({
         void refreshQuality();
 
         const preferDirectDesktop = (request.streamType ?? 'desktop') === 'desktop';
-        const iceAttempt = tailnetOnly ? 'tailnet' : 'direct-udp';
-        const { applyIceCandidatePolicy, applyIceSdpPolicy } = directIcePolicy(tailnetOnly);
+        let iceAttempt = tailnetOnly ? 'tailnet' : 'direct-udp';
+        const canRetryWithTailnet = !tailnetOnly && preferDirectDesktop && !request.registeredDeviceId;
+        const earlyIcePolicy = directIcePolicy(tailnetOnly, canRetryWithTailnet);
+        let icePolicy = directIcePolicy(tailnetOnly);
         if (preferDirectDesktop) {
           let backoff: DesktopSenderBackoff = false;
           let stableSamples = 0;
@@ -4397,7 +4400,7 @@ export function RemoteDesktopWebRtcHostProvider({
             return;
           }
           const rawCandidate = event.candidate.toJSON();
-          const candidate = applyIceCandidatePolicy(rawCandidate);
+          const candidate = icePolicy.applyIceCandidatePolicy(rawCandidate);
           if (!candidate) return;
           hostCandidateCount += 1;
           logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Emitting host ICE candidate', {
@@ -4556,9 +4559,14 @@ export function RemoteDesktopWebRtcHostProvider({
                 const offerReceivedAt = answerStartedAt;
                 const answerSdp = await withHostOperationTimeout(
                   (async () => {
+                    const offer = readDesktopTailnetRetry(String(event.payload.sdp));
+                    if (offer.retry && canRetryWithTailnet) {
+                      icePolicy = earlyIcePolicy;
+                      iceAttempt = 'direct-with-tailnet';
+                    }
                     await peer.setRemoteDescription({
                       type: 'offer',
-                      sdp: applyIceSdpPolicy(String(event.payload.sdp)),
+                      sdp: icePolicy.applyIceSdpPolicy(offer.sdp),
                     });
                     await flushPendingViewerIceCandidates();
                     for (const transceiver of peer.getTransceivers()) {
@@ -4589,7 +4597,7 @@ export function RemoteDesktopWebRtcHostProvider({
                       webrtcSessionId: request.webrtcSessionId,
                     });
                     const localAnswerSdp = peer.localDescription?.sdp ?? answer.sdp ?? '';
-                    return applyIceSdpPolicy(localAnswerSdp);
+                    return icePolicy.applyIceSdpPolicy(localAnswerSdp);
                   })(),
                   WEBRTC_HOST_ANSWER_TIMEOUT_MS,
                   'Timed out creating WebRTC host answer'
@@ -4634,7 +4642,9 @@ export function RemoteDesktopWebRtcHostProvider({
                 });
               } else if (event?.type === 'ice' && event?.payload?.candidate) {
                 const rawCandidate = event.payload.candidate as RTCIceCandidateInit;
-                const candidate = applyIceCandidatePolicy(rawCandidate);
+                // Early candidates are filtered again when the offer sets the final policy.
+                const policy = peer.currentRemoteDescription ? icePolicy : earlyIcePolicy;
+                const candidate = policy.applyIceCandidatePolicy(rawCandidate);
                 if (!candidate) continue;
                 viewerCandidateCount += 1;
                 logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Applying viewer ICE candidate', {

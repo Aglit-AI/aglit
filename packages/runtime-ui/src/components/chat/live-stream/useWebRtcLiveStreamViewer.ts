@@ -60,6 +60,7 @@ import {
   getWebRtcErrorMessage,
   classifyWebRtcCandidatePair,
   directIcePolicy,
+  markDesktopTailnetRetry,
   watchWebRtcTailnetPath,
   formatWebRtcDebugPayload,
   getWebRtcSelectedCandidatePairs,
@@ -709,7 +710,11 @@ export const useWebRtcLiveStreamViewer = ({
     attempt: number;
     repeated: boolean;
   } | null>(null);
-  useEffect(() => { setFailedPath(null); }, [webRtcStateKey, sessionId, streamId, deviceId]);
+  const retryWithTailnetRef = useRef(false);
+  useEffect(() => {
+    retryWithTailnetRef.current = false;
+    setFailedPath(null);
+  }, [webRtcStateKey, sessionId, streamId, deviceId, registeredDeviceId]);
   const [connectionDetails, setConnectionDetails] = useState<NativeConnectionDetails | null>(null);
   useEffect(() => { setConnectionDetails(null); }, [sessionId, streamId]);
   const { isVisible: isVmDisplayVisible } = useContext(VmDisplayVisibilityContext);
@@ -1462,7 +1467,9 @@ export const useWebRtcLiveStreamViewer = ({
       const tailnetOnly = (createBody as { tailnetOnly?: boolean } | null)?.tailnetOnly === true;
       const signaledIceServers = (createBody as { iceServers?: unknown }).iceServers;
       const iceServers = tailnetOnly ? [] : normalizeWebRtcIceServers(signaledIceServers);
-      const iceAttempt = tailnetOnly ? 'tailnet' : 'direct-udp';
+      const retryWithTailnet = !tailnetOnly && !standby && !registeredDeviceId &&
+        (normalizedStreamType ?? 'desktop') === 'desktop' && retryWithTailnetRef.current;
+      const iceAttempt = tailnetOnly ? 'tailnet' : retryWithTailnet ? 'direct-with-tailnet' : 'direct-udp';
       const requireTailnetPair = tailnetOnly;
       logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Created WebRTC viewer session', {
         sessionId: resolvedWebRtcChatSessionId,
@@ -1558,10 +1565,14 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcInputReliableChannelRef.current = requireTailnetPair ? null : reliableInputChannel;
       webRtcInputVolatileChannelRef.current = requireTailnetPair ? null : volatileInputChannel;
       setWebRtcInputReady(false);
+      const aggregatedRemoteStream = standby?.media ?? new MediaStream();
       let tailnetPathVerified = false;
       const tailnetGuard = requireTailnetPair ? watchWebRtcTailnetPath(peer, verified => {
         if (!isCurrentWebRtcInstance(instanceToken, peer)) return;
         tailnetPathVerified = verified;
+        // A disabled receiver still emits black frames with an advancing clock.
+        // Only attach a restricted stream while its selected pair is verified.
+        if (!verified) setWebRtcRemoteStream(null);
         for (const receiver of peer.getReceivers()) receiver.track.enabled = verified;
         for (const sender of peer.getSenders()) {
           if (sender.track) sender.track.enabled = verified;
@@ -1570,6 +1581,7 @@ export const useWebRtcLiveStreamViewer = ({
         webRtcInputVolatileChannelRef.current = verified ? volatileInputChannel : null;
         setWebRtcInputReady(verified && reliableInputChannel?.readyState === 'open' && volatileInputChannel?.readyState === 'open');
         if (verified) {
+          if (aggregatedRemoteStream.getVideoTracks().length) setWebRtcRemoteStream(aggregatedRemoteStream);
           if (!watchOnly && webAuthnEnabled && streamType === 'desktop') {
             webAuthnPeerCleanupRef.current = attachWebAuthnPeer?.(peer) ?? null;
           }
@@ -1588,7 +1600,6 @@ export const useWebRtcLiveStreamViewer = ({
           volatileInputChannel?.close();
         };
       }
-      const aggregatedRemoteStream = standby?.media ?? new MediaStream();
       if (standbyKey && !requireTailnetPair && reliableInputChannel && volatileInputChannel) {
         directStandbyPeerRef.current = {
           key: standbyKey,
@@ -1712,6 +1723,16 @@ export const useWebRtcLiveStreamViewer = ({
         setWebRtcUnavailableMessage(null);
       };
 
+      // A disconnected peer can be retired by the grace timer before ICE reports
+      // failure. Retry only after an answer, never for auth or capture errors.
+      const rememberIceFailure = () => {
+        if (!tailnetOnly && peer.currentRemoteDescription && navigator.onLine !== false &&
+            (peer.iceConnectionState === 'checking' || peer.iceConnectionState === 'failed' ||
+             peer.iceConnectionState === 'disconnected' || peer.connectionState === 'disconnected')) {
+          retryWithTailnetRef.current = true;
+        }
+      };
+
       const stopFailedPeer = (
         reason: string,
         options?: {
@@ -1760,6 +1781,7 @@ export const useWebRtcLiveStreamViewer = ({
           const stillDisconnected =
             peer.connectionState === 'disconnected' || peer.iceConnectionState === 'disconnected';
           if (stillDisconnected) {
+            rememberIceFailure();
             console.warn(
               '[WebRTCLiveStreamWindow] Restarting stale disconnected WebRTC viewer',
               formatWebRtcDebugPayload({
@@ -2067,6 +2089,7 @@ export const useWebRtcLiveStreamViewer = ({
       };
 
       const recordFailedPath = () => {
+        rememberIceFailure();
         if (peer !== webRtcPeerRef.current || instanceToken !== webRtcInstanceTokenRef.current ||
             !peer.currentRemoteDescription || peer.iceConnectionState !== 'failed' ||
             webRtcConnectedRef.current || navigator.onLine === false || !webRtcStateKey) return;
@@ -2175,6 +2198,7 @@ export const useWebRtcLiveStreamViewer = ({
           return;
         }
         if (peer.connectionState === 'connected') {
+          retryWithTailnetRef.current = false;
           if (webRtcDisconnectedRestartTimerRef.current != null) {
             window.clearTimeout(webRtcDisconnectedRestartTimerRef.current);
             webRtcDisconnectedRestartTimerRef.current = null;
@@ -2303,7 +2327,7 @@ export const useWebRtcLiveStreamViewer = ({
         enableWebRtcForStream(webRtcStateKey);
         clearWebRtcAttemptForStream(webRtcStateKey);
         setWebRtcUnavailableMessage(null);
-        setWebRtcRemoteStream(stream);
+        if (!tailnetGuard || tailnetPathVerified) setWebRtcRemoteStream(stream);
         if (
           peer.connectionState === 'connected' ||
           peer.iceConnectionState === 'connected' ||
@@ -2316,7 +2340,7 @@ export const useWebRtcLiveStreamViewer = ({
         }
       };
 
-      const { applyIceCandidatePolicy, applyIceSdpPolicy } = directIcePolicy(tailnetOnly);
+      const { applyIceCandidatePolicy, applyIceSdpPolicy } = directIcePolicy(tailnetOnly, retryWithTailnet);
       peer.onicecandidate = event => {
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
@@ -2413,7 +2437,7 @@ export const useWebRtcLiveStreamViewer = ({
           Boolean(registeredDeviceId && registeredDeviceId !== deviceId)
         );
         const filteredOfferSdp = applyIceSdpPolicy(localOfferSdp);
-        offerSdp = filteredOfferSdp;
+        offerSdp = retryWithTailnet ? markDesktopTailnetRetry(filteredOfferSdp) : filteredOfferSdp;
         if (!offerSdp) {
           throw new Error('Failed to create WebRTC offer SDP');
         }

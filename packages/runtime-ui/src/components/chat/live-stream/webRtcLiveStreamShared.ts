@@ -168,8 +168,28 @@ export const filterWebRtcTailnetSdp = (sdp: string): string =>
   sdp.replace(/^a=candidate:[^\r\n]*(?:\r?\n|$)/gim, line =>
     isWebRtcTailnetHostCandidateLine(line) ? line : '');
 
-export const directIcePolicy = (tailnetOnly: boolean) =>
-  createDirectIcePolicy(tailnetOnly ? isWebRtcTailnetHostCandidateLine : undefined);
+// A retry adds UDP tailnet host candidates alongside ordinary direct candidates.
+// The signed offer selects this peer's retry only. A host restriction always wins.
+export const directIcePolicy = (tailnetOnly: boolean, retryWithTailnet = false) => {
+  if (tailnetOnly) return createDirectIcePolicy(isWebRtcTailnetHostCandidateLine);
+  if (!retryWithTailnet) return createDirectIcePolicy();
+  const ordinary = createDirectIcePolicy();
+  return createDirectIcePolicy(line => isWebRtcTailnetHostCandidateLine(line) ||
+    ordinary.applyIceCandidatePolicy({ candidate: line }) !== null);
+};
+
+const tailnetRetryAttribute = 'a=x-aglit-ice-attempt:direct-with-tailnet';
+
+export const markDesktopTailnetRetry = (sdp: string) =>
+  sdp.replace(/^m=/m, tailnetRetryAttribute + (sdp.includes('\r\n') ? '\r\n' : '\n') + 'm=');
+
+export const readDesktopTailnetRetry = (offer: string) => {
+  const attributes = offer.match(/^a=x-aglit-ice-attempt:[^\r\n]*/gm) ?? [];
+  return {
+    retry: attributes.length === 1 && attributes[0] === tailnetRetryAttribute,
+    sdp: offer.replace(/^a=x-aglit-ice-attempt:[^\r\n]*(?:\r?\n|$)/gm, ''),
+  };
+};
 
 export const isWebRtcTailnetCandidatePair = (
   local: RouteCandidate | null,
