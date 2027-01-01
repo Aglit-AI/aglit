@@ -1,5 +1,8 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { resolveSessionPath } from '@aglit-ai/runtime-api/node/conversations/session-path-resolver';
+import { parseSessionAssetReference } from '@aglit-ai/types';
+import sharp from 'sharp';
 
 import { PathManager } from '../../utils/path-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -143,10 +146,42 @@ export async function findNotificationPresentation(
   target: NotificationTarget,
   authorize: (recipientEmails: readonly string[]) => Promise<boolean>,
   storage: FileStorageManager
-): Promise<Presentation | null> {
+): Promise<(Presentation & { thumbnailJpeg?: string }) | null> {
   await initializeNotificationPresentations(storage);
   // Composite namespace/key primary-key lookup in the shared SQLite worker.
   const row = await storage.get<JournalEntry>(presentationNamespace, keyOf(target));
   if (!row || Date.now() - row.timestamp > retentionMs || !await authorize(row.recipients)) return null;
-  return row.details;
+  if (!row.details.imageAssetUri) return row.details;
+  const thumbnailJpeg = await notificationThumbnail(storage, target, row.details.imageAssetUri)
+    .catch(() => undefined);
+  return thumbnailJpeg ? { ...row.details, thumbnailJpeg } : row.details;
+}
+
+// Only the stored attachment on an authorized event can select a thumbnail.
+// Never follow arbitrary URLs, live captures, host-file aliases or symlinks.
+async function notificationThumbnail(storage: FileStorageManager, target: NotificationTarget, uri: string) {
+  const asset = parseSessionAssetReference(uri);
+  if (asset.employeeId !== target.employeeId || asset.sessionId !== target.sessionId ||
+      !['proofs', 'native-control', 'file-previews', 'approval-notifications', 'todo-notifications'].includes(asset.assetPath[0]) ||
+      !asset.assetPath.every(part => /^[\w-][\w.-]*$/.test(part))) return;
+  const root = resolveSessionPath(storage, target);
+  const file = path.join(root, ...asset.assetPath);
+  if (!/\.(?:png|jpe?g|webp|gif|avif)$/i.test(file) || await fs.realpath(file) !== file ||
+      await fs.realpath(root) !== root) return;
+  const stat = await fs.lstat(file);
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 12 * 1024 * 1024) return;
+  const handle = await fs.open(file, 'r');
+  try {
+    const opened = await handle.stat();
+    if (opened.ino !== stat.ino || opened.dev !== stat.dev || opened.size !== stat.size) return;
+    const bytes = Buffer.alloc(stat.size);
+    if ((await handle.read(bytes, 0, bytes.length, 0)).bytesRead !== bytes.length) return;
+    const input = sharp(bytes, { limitInputPixels: 24_000_000 });
+    if (!['png', 'jpeg', 'webp', 'gif', 'heif'].includes((await input.metadata()).format ?? '')) return;
+    const jpeg = await input.rotate().resize(480, 320, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 72 }).timeout({ seconds: 2 }).toBuffer();
+    if (jpeg.length <= 72 * 1024) return jpeg.toString('base64');
+  } finally {
+    await handle.close();
+  }
 }

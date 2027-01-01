@@ -24,11 +24,17 @@ checks role and category preferences separately for each recipient. Muting a cat
 does not clear the Console inbox. Pipeline notices use a separate preference and
 are excluded from these chat banners.
 
+Mac and Windows combine routine alerts per account, device, employee and chat for
+30 seconds. A quiet banner shows the latest update and count. Approvals bypass
+the group and request sound. The device name appears only if absent from the title.
+
 The desktop app requests the original notification title and body from the source
 over the encrypted device channel. The source checks viewer and recipient access.
 An offline source, unavailable details or denied access leaves a generic alert.
-OS preview settings apply, including on the lock screen. Windows requests a long
-toast. On Mac, select Persistent in Notifications. Clicking opens the original
+OS preview settings apply, including on the lock screen. When the latest event has an eligible saved session image,
+the source includes a bounded JPEG thumbnail in the encrypted response after
+authorization. Native notification settings determine how the image appears.
+Missing or unreadable images leave the message visible. On Mac, select Persistent in Notifications. Clicking opens the original
 chat in the Console, where normal access checks apply. The stream carries no chat
 text or action credentials. Desktop banners are live only and do not replay on reconnect.
 Enable notifications for Aglit Computer Use in System Settings or Windows Settings.
