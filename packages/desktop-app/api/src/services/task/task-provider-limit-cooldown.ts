@@ -4,7 +4,7 @@ import path from 'path';
 
 import { PathManager } from '../../utils/path-manager';
 
-const DEFAULT_TASK_PROVIDER_LIMIT_COOLDOWN_MS = 30 * 60_000;
+const DEFAULT_TASK_PROVIDER_LIMIT_COOLDOWN_MS = 5 * 60_000;
 
 export function getTaskProviderLimitCooldownPath(): string {
   try {
