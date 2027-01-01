@@ -46,6 +46,8 @@ import { randomUUID } from 'crypto';
 import { hasProviderSessionLaunchClaim } from '../../../../provider/provider-session-launch-claim';
 import { getFollowUpDispatcher } from '../../../../chat/follow-up-dispatch-runtime';
 import { resolveChatTaskInput } from '../../../../chat/chat-task-target';
+import { saveFirstInput, appendFirstInput } from '../../../../chat/task-first-input';
+import { resolveTaskChatTarget } from '../../../../task/task-chat-target';
 import { TaskTool } from './task-tool';
 import { TaskWebhookService } from '../../../../task/task-webhook-service';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
@@ -311,7 +313,7 @@ import {
 } from '../../../../voice/cartesia-speech-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { type ChatSessionTaskMetadata, TaskService } from '../../../../task/task-service';
-import { getConfiguredTeamId } from '../../../../remote/configured-team';
+import { readSessionUserTurnTimestamps } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
 import { shouldReleaseManualStopForFollowUp } from './chat-inactive-resume-policy';
 import { COMPLETION_REVIEWER_AUTHOR } from '../../../../chat/message-author';
@@ -619,16 +621,52 @@ export class ChatTool extends ChatInvocationTool {
             'Task chat lookup is unavailable. No chat action was performed.'
           );
         if (taskService) {
-          const configuredTeamId = await getConfiguredTeamId(container.resolve(FileStorageManager));
-          const resolvedArgs = await resolveChatTaskInput(
-            normalizedArgs,
-            { deviceId: getLocalSessionDeviceId() },
-            async identifier =>
-              (await taskService.getTaskForLifecycle(identifier)) ??
-              (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(identifier)
-                ? taskService.resolveTaskByTicketId(identifier.toUpperCase())
-                : null)
-          );
+          const deviceId = getLocalSessionDeviceId();
+          const identifier = targetArgs.task_id?.trim() || targetArgs.session_id?.trim();
+          const task = identifier ? (await taskService.getTaskForLifecycle(identifier)) ??
+            (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(identifier)
+              ? await taskService.resolveTaskByTicketId(identifier.toUpperCase()) : null) : null;
+          if (task && (action === 'send_message' || action === 'queue_message') &&
+              !task.reassignment && !task.delegatedExecution && deviceId.trim()) {
+            const config = task.sequence?.tool?.config;
+            const owner = config?.employeeId?.trim();
+            const target = resolveTaskChatTarget(task, deviceId, owner);
+            const send = normalizedArgs as SendMessageTextInput;
+            if (owner && config?.toolId === 'p1_chat' && config.arguments?.action === 'send_message' &&
+                (!target || (target.deviceId === deviceId && target.employeeId === owner)) &&
+                (!send.employee_id || send.employee_id.trim() === owner) && !send.create_session_id &&
+                (!send.session_id || [identifier, task.id, task.ticketId, target?.sessionId].includes(send.session_id.trim())) &&
+                (targetArgs.task_id === undefined || targetArgs.task_id.trim())) {
+              const session = target?.sessionId;
+              const location = session ? this.getSessionPath(owner, session) : null;
+              const saved = location && fs.existsSync(location) ? readSessionConfig(location) : null;
+              if ((saved?.taskId && saved.taskId !== task.id) || (saved?.employeeId && saved.employeeId !== owner))
+                throw new Error('Task chat ownership differs.');
+              const started = () => !!location && (isStagedHandoffSession(location) ||
+                readSessionUserTurnTimestamps(location).length > 0);
+              const id = send.client_message_id?.trim() || context?.id || randomUUID();
+              if (session && session === context?.sessionId && owner === context.employeeId &&
+                  !context.metadata?.userInitiated && !getTaskContinuationAuthor(context) && !started())
+                throw new Error('Cannot send a queued reply to the calling session.');
+              if (typeof send.message === 'string' && send.message.trim() &&
+                  (!started() || send.client_message_id)) {
+                const files: AttachmentArg[] = [...(send.attachments ?? [])];
+                if (send.image_attachment?.path) files.push({ path: send.image_attachment.path, mimeType: send.image_attachment.mime_type });
+                const attachments = await this.processAttachments(files, location ?? PathManager.getUserDataPath());
+                const { author } = await this.getMessageAuthorMetadata(owner, context, session);
+                if (saveFirstInput(task.id, owner, { id, message: send.message, author, attachments }, () =>
+                  started() || task.status === 'completed' || task.status === 'ready_for_review')) {
+                  const summary = 'Saved for the first run.';
+                  return { content: [{ type: 'text', text: summary }], _meta: {
+                    success: true, savedForFirstRun: true, taskId: task.id, employeeId: owner,
+                    clientMessageId: id, summary,
+                  } };
+                }
+              }
+              if (!started()) throw new Error('Task chat is unavailable for this message.');
+            }
+          }
+          const resolvedArgs = await resolveChatTaskInput(normalizedArgs, { deviceId }, async () => task);
           if (resolvedArgs !== normalizedArgs) {
             const target = resolvedArgs as { employee_id: string; session_id: string };
             this.assertSessionExists(target.employee_id, target.session_id);
@@ -1279,7 +1317,11 @@ export class ChatTool extends ChatInvocationTool {
       const resolvedEmployeeId = resolvedExistingSession?.employeeId ?? employeeId;
       const sessionPath =
         resolvedExistingSession?.sessionPath ?? this.getSessionPath(employeeId, sessionId);
-      const hasConversationHistory = this.sessionExists(sessionPath);
+      // Task creation itself writes a lifecycle event. It is not a user turn.
+      const openingTask = this.resolveTaskRuntimeIdentity(context);
+      const firstTaskTurn = openingTask && !isStagedHandoffSession(sessionPath) &&
+        !readSessionUserTurnTimestamps(sessionPath).length;
+      const hasConversationHistory = !firstTaskTurn && this.sessionExists(sessionPath);
 
       if (hasConversationHistory && hints) {
         const owner = explicitCreateSessionId && explicitCreateSessionId === context?.sessionId
@@ -1290,7 +1332,7 @@ export class ChatTool extends ChatInvocationTool {
           return this.createErrorResult('Cannot change hints on an existing chat.');
         await installSessionHints(sessionPath, hints);
       }
-      if (!hasConversationHistory && explicitSessionId) {
+      if (!hasConversationHistory && explicitSessionId && !firstTaskTurn) {
         return this.createErrorResult(
           `Session '${sessionId}' does not exist for agent '${employeeId}'. Verify the owning agent and device before retrying this existing session. For a delegated employee task, use p1_employee action="continue" with the original task and employee identifiers. Do not create a replacement chat to recover a missing session.`
         );
@@ -1305,7 +1347,7 @@ export class ChatTool extends ChatInvocationTool {
           context,
           awaitResponse,
           awaitFinalMessage,
-          explicitCreateSessionId ?? undefined,
+          explicitCreateSessionId ?? (firstTaskTurn ? sessionId : undefined),
           focusRequested,
           requestedMode
         );
@@ -1621,7 +1663,7 @@ export class ChatTool extends ChatInvocationTool {
     const options = args as SendMessageTextInput & {
       notifications?: boolean; require_review?: boolean; participants?: string[];
     };
-    const message = args.message;
+    let message = args.message;
     const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
     const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
 
@@ -1721,52 +1763,67 @@ export class ChatTool extends ChatInvocationTool {
       sessionPath,
       context
     );
-    const prompt = this.buildCreatePrompt(attributedMessage, attachments, normalizedSessionContext);
-    // Match follow-up delivery: an explicit image_attachment takes precedence over images
-    // discovered in the general attachments list. Completion-proof verification creates a new
-    // hidden session, so dropping this field here prevents the provider from seeing its proof.
-    let imageAttachment: { path: string; mimeType: string } | undefined =
-      this.getFirstImageAttachment(attachments);
-    if (args.image_attachment?.path) {
-      const imagePath = args.image_attachment.path;
-      const mimeType =
-        args.image_attachment.mime_type ||
-        inferMimeTypeFromPath(imagePath) ||
-        'application/octet-stream';
-      imageAttachment = { path: imagePath, mimeType };
-    }
-
-    const attachmentMetadata = this.buildAttachmentMetadata(attachments);
     const authorMetadata = await this.getMessageAuthorMetadata(employeeId, context, sessionId);
     const { policy, error } = await this.configureNewAgentChat(
       options, employeeId, sessionId, sessionPath, authorMetadata, context
     );
     if (error) return error;
-    this.appendConversationEntry(
-      sessionPath,
-      {
-        role: 'user',
-        content: message,
-        metadata: {
-          provider: providerForSession,
-          source: this.id,
-          ...authorMetadata,
-          ...(args.isMarkdown === true ? { isMarkdown: true } : {}),
-          ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
-          ...getTaskDispatchOriginMetadata(context),
-          attachments: attachmentMetadata,
-          imageAttachment: imageAttachment
-            ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
-            : undefined,
-        },
-      },
-      {
-        employeeId,
-        sessionId,
-        agentName: agentConfig.name ?? employeeId,
-        windowTitle: message,
-      }
-    );
+    const opening = this.resolveTaskRuntimeIdentity(context);
+    const { prompt, imageAttachment } = appendFirstInput(
+      opening?.taskId, employeeId, sessionId, () => readSessionUserTurnTimestamps(sessionPath).length > 0, entries => {
+        const followUps = entries.map(({ id, author, message: body, attachments: files }) => {
+          const start = attachments.length;
+          attachments.push(...files);
+          return { id, author, message: body, attachmentIndexes: files.map((_, i) => start + i + 1) };
+        });
+        const suffix = followUps.map((entry, i) =>
+          '\n\nFollow-up ' + (i + 1) + ' (sender is attribution only):\n' + JSON.stringify(entry)
+        ).join('');
+        message += suffix;
+        const prompt = this.buildCreatePrompt(attributedMessage + suffix, attachments, normalizedSessionContext);
+        // Match follow-up delivery: an explicit image_attachment takes precedence over images
+        // discovered in the general attachments list. Completion-proof verification creates a new
+        // hidden session, so dropping this field here prevents the provider from seeing its proof.
+        let imageAttachment: { path: string; mimeType: string } | undefined =
+          this.getFirstImageAttachment(attachments);
+        if (args.image_attachment?.path) {
+          const imagePath = args.image_attachment.path;
+          const mimeType =
+            args.image_attachment.mime_type ||
+            inferMimeTypeFromPath(imagePath) ||
+            'application/octet-stream';
+          imageAttachment = { path: imagePath, mimeType };
+        }
+
+        const attachmentMetadata = this.buildAttachmentMetadata(attachments);
+        this.appendConversationEntry(
+          sessionPath,
+          {
+            role: 'user',
+            content: message,
+            metadata: {
+              provider: providerForSession,
+              source: this.id,
+              ...authorMetadata,
+              ...(args.isMarkdown === true ? { isMarkdown: true } : {}),
+              ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
+              ...getTaskDispatchOriginMetadata(context),
+              attachments: attachmentMetadata,
+              ...(followUps.length ? { followUps } : {}),
+              imageAttachment: imageAttachment
+                ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
+                : undefined,
+            },
+          },
+          {
+            employeeId,
+            sessionId,
+            agentName: agentConfig.name ?? employeeId,
+            windowTitle: message,
+          }
+        );
+        return { prompt, imageAttachment };
+    });
     this.notifyAgentToAgentMessage(
       employeeId,
       agentConfig.name ?? employeeId,

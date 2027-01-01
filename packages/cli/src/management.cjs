@@ -1035,7 +1035,7 @@ async function managementCommand(configPath, control, command, argument, values,
         throw Error('Chat acceptance receipt does not match the request');
       if (reply.success && reply.queued) {
         accepted = reply.sessionId;
-        delivery = reply.resumed===true?'resumed':'queued';
+        delivery = reply.savedForFirstRun===true?'saved for the first run':reply.resumed===true?'resumed':'queued';
       }
     } else {
       const destination = values.chat || initializeChat ? {session_id:chatId} : {
@@ -1621,7 +1621,8 @@ function format(command,value) {
     'Provider: '+clean(value.provider ?? 'not set'),'Model: '+clean(value.model ?? 'not set'),
     ...(value.messages.length ? value.messages.map(message => '\n'+message.role+': '+message.content.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,'')) : ['No recent messages.'])];
   else if (command === 'chats-send'||command==='chats-receipt') lines = ['Delivery: '+clean(value.delivery),'Chat: '+clean(value.sessionId||'-'),'Request: '+clean(value.requestId)];
-  else if (['messages-send','tasks-send'].includes(command)) lines = [value.queued ? 'Queued task follow-up: '+clean(value.result.selectedTicketId || value.result.selectedTaskId)
+  else if (['messages-send','tasks-send'].includes(command)) lines = [value.queued ? (value.result.followUpDelivery === 'saved_for_first_run'
+    ? 'Saved for the first run of ' : 'Queued task follow-up: ')+clean(value.result.selectedTicketId || value.result.selectedTaskId)
     : 'Follow-up not queued: '+clean(value.result.rationale || value.result.decision), 'Source session: '+clean(value.source_session_id)];
   else if (command === 'pipelines-hotfix') lines = (value.hotfix || []).map(item => [clean(item.stage), clean(item.status), clean(item.run_id || ''), clean(item.error || '')].filter(Boolean).join('\t'));
   else if (command === 'pipelines-candidates') lines = Object.entries(value.stages || {}).flatMap(([stage,entry]) => [
