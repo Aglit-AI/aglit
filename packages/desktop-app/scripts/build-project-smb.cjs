@@ -56,6 +56,11 @@ function buildProjectSmb(arch) {
     // The pinned library otherwise calls an overwriting WriteFile after Stat
     // and drops the client's no-replace flag on FILE_RENAME_INFORMATION.
     for (const [name, anchor, replacement] of [
+      // Preserve policy denials while exposing stale saves as conflicts.
+      ['file.go', 'case errors.Is(err, os.ErrPermission):',
+        'case isProjectWriteConflict(err):\n\t\treturn statusFileLockConflict\n\tcase errors.Is(err, os.ErrPermission):'],
+      ['file.go', 'func statusFor(',
+        'func isProjectWriteConflict(err error) bool { var conflict interface{ SMBWriteConflict() }; return errors.As(err, &conflict) }\n\nfunc statusFor('],
       ['file.go', '} else if err := sh.fsys.WriteFile(p, nil, 0o644); err != nil {',
         '} else if err := sh.fsys.(interface{ CreateExclusive(string, os.FileMode) error }).CreateExclusive(p, 0o644); err != nil {'],
       ['info.go', 'of.share.fsys.Rename(of.path, to)',
