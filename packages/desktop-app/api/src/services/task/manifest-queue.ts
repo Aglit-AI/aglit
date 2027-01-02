@@ -14,17 +14,21 @@ import type {ToolExecutionContext} from '../tool/tool-provider-types';
 import {isolateTaskRun,listTaskGroups} from './task-slots';
 
 type Storage = FileStorageManager;
-type Config = {project:string;owners:string[];teamGroup:string;employeeGroup:string;notifications?:boolean;require_review?:boolean};
+type Config = {project:string;owners:string[];teamGroup:string;employeeGroup:string;notifications?:boolean;require_review?:boolean;provider?:string;chat_model?:string;complexity?:'low'|'medium'|'high'};
 const hash=(...parts:unknown[])=>createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const valid=(id:unknown):id is string=>typeof id==='string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(id);
 function header(raw:string):Config {
-  const {project,owners,teamGroup,employeeGroup,notifications,require_review}=JSON.parse(raw);
+  const {project,owners,teamGroup,employeeGroup,notifications,require_review,provider,chat_model,complexity}=JSON.parse(raw);
   if(![project,teamGroup,employeeGroup].every(valid)||!Array.isArray(owners)||!owners.length||
      owners.length>128||!owners.every(valid)||new Set(owners).size!==owners.length)
     throw Error('A project, distinct owner IDs and both existing groups are required');
   if([notifications,require_review].some(v=>v!==undefined&&typeof v!=="boolean"))
     throw Error("Expected boolean notification and review preferences");
-  return {project,owners,teamGroup,employeeGroup,notifications,require_review};
+  if([provider,chat_model].some(v=>v!==undefined&&(typeof v!=='string'||!/^[A-Za-z0-9_][A-Za-z0-9_./:-]{0,199}$/.test(v))))
+    throw Error('Invalid queue provider or model');
+  if(complexity!==undefined&&!['low','medium','high'].includes(complexity))
+    throw Error('Invalid queue task complexity');
+  return {project,owners,teamGroup,employeeGroup,notifications,require_review,provider,chat_model,complexity};
 }
 // Allow the project-local workspace only at this exact root. Keep the full
 // relative path for ownership and deduplication, and validate every child.
@@ -264,6 +268,9 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         const description='Project '+c.project+' / '+site+' / '+scope+' / '+key+'\nWrite only '+output+'.\n'+message;
         const args={action:'create',status:'active',name,description,teamConcurrencyId:c.teamGroup,
           employeeConcurrencyId:c.employeeGroup,
+          ...(c.provider ? {provider:c.provider} : {}),
+          ...(c.chat_model ? {chat_model:c.chat_model} : {}),
+          ...(c.complexity ? {complexity:c.complexity} : {}),
           ...(c.notifications!==undefined?{notifications:c.notifications}:{}),
           ...(c.require_review!==undefined?{require_review:c.require_review}:{})};
         let attempted=false;
