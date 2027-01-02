@@ -146,3 +146,17 @@ Regenerable caches have size caps with oldest-first (LRU) eviction:
 When free space drops below 15 GB (the 12 GB build floor plus margin), the scheduled
 15-minute pass switches to the pressure removal budget. It no longer waits for a
 Pipeline capacity wait to trigger cleanup.
+
+## Interrupted iOS builds on Macs
+
+Version 12 runs the iOS producer’s cleanup before the next build needs space.
+Below 25 GB free it considers one incomplete native build per pass after two
+quiet hours. It requires the producer lock, owner record, closed process groups
+and no consumer, source pin, service reference or open file. Completed builds
+stay under the producer’s retention policy. The scheduled collector also
+recognizes idle Metro transform caches under development builds.
+
+Installation pins the reviewed scripts/mobile/release-native-inputs.py by SHA-256.
+When changing that helper, review its cleanup functions and update IOS_HELPER_SHA
+and the collector version together. A missing or mismatched helper defers iOS
+cleanup. Inspect iosDeferred and results in the storage budget status file.
