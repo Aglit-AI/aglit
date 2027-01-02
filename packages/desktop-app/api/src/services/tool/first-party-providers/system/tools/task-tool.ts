@@ -138,6 +138,8 @@ type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
   TaskToolRuntimeArgs & {
     category?: string;
     model?: string;
+    provider?: string;
+    chat_model?: string;
     sort?: string;
     empty_if_project_unavailable?: boolean;
     autoApproveTools?: boolean;
@@ -432,6 +434,8 @@ const buildDefaultChatTaskSequence = (
           message,
           create_session_id: '{{workflow.sessionId}}',
           await_final_message: true,
+          ...(args.provider ? { provider: args.provider } : {}),
+          ...(args.chat_model ? { chat_model: args.chat_model } : {}),
           ...(args.hints !== undefined ? {hints:parseSessionHints(args.hints)} : {}),
         },
         metadata: {
@@ -1211,6 +1215,8 @@ export class TaskTool extends BaseTool {
           runOnNextAvailability: true,
         }]
       : (trigger ?? (taskStatus === 'draft' ? [] : undefined)) as CreateTaskRequest['trigger'];
+    if (sequence && (args.provider || args.chat_model))
+      return this.createErrorResult('For custom workflows, put provider and chat_model on the chat step.');
     if (sequence && args.hints !== undefined)
       return this.createErrorResult('For custom workflows, put hints on the new chat step.');
     const defaultSequence = sequence ?? buildDefaultChatTaskSequence(

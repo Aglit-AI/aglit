@@ -417,6 +417,7 @@ export function assertEmployeeTaskArguments(
       'priority',
       'complexity',
       'parentTaskId',
+      'provider', 'chat_model', 'notifications', 'require_review', 'status',
       'delegation_message', 'hints', 'onComplete',
       'teamConcurrencyId', 'employeeConcurrencyId', 'teamMaxConcurrency', 'employeeMaxConcurrency',
       'estimated_duration_minutes',
@@ -499,6 +500,19 @@ export function assertEmployeeTaskArguments(
       'scope_mismatch',
       '$.params.arguments.parentTaskId'
     );
+  if (action === 'create') {
+    if (args.status !== undefined && args.status !== 'draft' && args.status !== 'active')
+      throw new Error('Invalid new task status');
+    for (const field of ['notifications', 'require_review']) {
+      if (args[field] !== undefined && typeof args[field] !== 'boolean')
+        throw new Error('Invalid task chat policy');
+    }
+  }
+  for (const field of ['provider', 'chat_model']) {
+    const value = args[field];
+    if (value !== undefined && (typeof value !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_./:-]{0,199}$/.test(value)))
+      throw new Error('Invalid task model or provider');
+  }
   if (
     args.complexity !== undefined &&
     !['low', 'medium', 'high'].includes(String(args.complexity))

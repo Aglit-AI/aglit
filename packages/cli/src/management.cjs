@@ -28,13 +28,13 @@ const options = {
   'chats-send':['qa-window','hints','hints-file','employee','chat','message','file','request-id','source-session','provider','model','connection','account','reasoning-effort','json'],
   'tasks-queue':['name','team-concurrency-id','employee-concurrency-id','expected-updated-at','status','task','chat','run','file','source-session','cursor','search','json'],
   'tasks-place':['on-complete','on-complete-file','hints','hints-file','file','status','source-session','json'],
-  'tasks-create':['dry-run','on-complete','on-complete-file','hints','hints-file','employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
+  'tasks-create':['template','input','dry-run','on-complete','on-complete-file','hints','hints-file','employee','team-concurrency-id','team-max-concurrency','employee-concurrency-id','employee-max-concurrency','concurrency-id','concurrency-key','max-concurrency','name','message','file','status','source-session','json'],
   'tasks-send':['employee','message','file','source-session','json'],
   'tasks-park':['employee','source-session','team-concurrency-id','dry-run','json'],
   'tasks-cancel':['employee','source-session','team-concurrency-id','reason','dry-run','json'],
   'tasks-pause':['employee','source-session','json'],
   'tasks-swarm':['minutes','until','limit','employee','team-concurrency-id','employee-concurrency-id','json'],
-  'tasks-groups':['cursor','employee','team-concurrency-id','employee-concurrency-id','team-max-concurrency','employee-max-concurrency','json'],
+  'tasks-groups':['apply-group','cursor','employee','team-concurrency-id','employee-concurrency-id','team-max-concurrency','employee-max-concurrency','json'],
   'tasks-assign':['employee','team-concurrency-id','employee-concurrency-id','clear-team-concurrency','clear-employee-concurrency','source-session','json'],
   'tasks-list':['team-concurrency-id','employee-concurrency-id','concurrency-key','concurrency-id','employee','search','status','limit','cursor','json'], 'tasks-get':['employee','capacity','json'],
 };
@@ -123,7 +123,16 @@ async function readMessage(values, stdinAllowed = false) {
   return message;
 }
 
+function templatePreview(values) {
+  return {name:values.name,description:values.message,status:values.status ?? 'draft',
+    ...values.templateOptions,...concurrencyFields(values)};
+}
+
 function validate(command, argument, values) {
+  if (command === 'tasks-create') {
+    const options = require('./task-template.cjs').loadTemplate(values);
+    if (options) Object.defineProperty(values,'templateOptions',{value:options});
+  }
   if (values['expect-device'] !== undefined && !/^[A-Za-z0-9._:-]{1,128}$/.test(values['expect-device']))
     throw Error('Provide the enrolled computer ID from aglit access status.');
   if (command === 'teams-check' && values.team !== undefined && !/^[A-Za-z0-9._:-]{1,128}$/.test(values.team))
@@ -228,6 +237,8 @@ function validate(command, argument, values) {
       if (values[scope+'-concurrency-id'] && values['clear-'+scope+'-concurrency']) throw Error('Choose set or clear for each scope.');
   }
   if (command === 'tasks-groups') {
+    if (values['apply-group'] !== undefined)
+      require('./task-template.cjs').applyGroup(values);
     const team = values['team-concurrency-id'], personal = values['employee-concurrency-id'];
     if (team && personal || Boolean(personal) !== Boolean(values.employee) || values.cursor && (team || personal))
       throw Error('Select one group. Employee groups require --employee. Use --cursor only for listing all groups.');
@@ -1164,7 +1175,7 @@ async function managementCommand(configPath, control, command, argument, values,
     const description = await readMessage(values);
     const hints = assignmentHints(values);
     const onComplete = completionTask(values);
-    const args = {action:'create',name:values.name,description,status:values.status || 'draft',
+    const args = {action:'create',...values.templateOptions,name:values.name,description,status:values.status || 'draft',
       ...(onComplete ? {onComplete} : {}),
       ...(hints ? {hints} : {}), ...concurrencyFields(values)};
     const automatic = values.employee === undefined || values.employee === 'any';
@@ -1642,7 +1653,7 @@ function format(command,value) {
   }
   return [...lines,...notes].join('\n')+'\n';
 }
-module.exports = {options,validate,managementCommand,format,callInstalledTool};
+module.exports = {templatePreview,options,validate,managementCommand,format,callInstalledTool};
 
 function concurrencyFields(values) {
   const teamConcurrencyId = values['team-concurrency-id'] ?? values['concurrency-id'] ?? values['concurrency-key'];

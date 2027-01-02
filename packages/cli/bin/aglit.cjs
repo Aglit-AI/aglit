@@ -15,6 +15,7 @@ function parseCommandLine() {
   }
   const native = require('../src/native-codex.cjs').splitCodexArguments(process.argv.slice(2));
   const result = parseArgs({ args: native?.aglit ?? process.argv.slice(2), options: {
+    'apply-group':{type:'string'}, template:{type:'string'}, input:{type:'string',multiple:true},
     environment: {type:'string'}, file: {type:'string'}, to:{type:'string'}, run:{type:'string'}, source:{type:'string'}, bypass:{type:'boolean'}, reason:{type:'string'}, rebuild:{type:'boolean'}, 'request-id':{type:'string'}, 'expect-device':{type:'string'}, 'dry-run':{type:'boolean'},
     employee:{type:'string',multiple:true}, any:{type:'boolean'}, 'all-employees':{type:'boolean'}, task:{type:'string'}, chat:{type:'string'}, choice:{type:'string'}, message:{type:'string'}, 'source-session':{type:'string'},
     'clear-team-concurrency':{type:'boolean'},'clear-employee-concurrency':{type:'boolean'},'team-concurrency-id':{type:'string'},'team-max-concurrency':{type:'string'},'employee-concurrency-id':{type:'string'},'employee-max-concurrency':{type:'string'},'concurrency-id':{type:'string'},'concurrency-key':{type:'string'},'max-concurrency':{type:'string'},
@@ -192,6 +193,10 @@ async function main(setup) {
   if (command === 'init' && values['auth-provider'] !== undefined && !/^[a-z][a-z0-9-]{0,47}$/.test(values['auth-provider']))
     throw Error('Provide an exact --auth-provider ID.');
   if (values.name !== undefined && (!values.name.trim() || values.name.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(values.name))) throw Error((command.startsWith('projects-') ? 'Repository' : command === 'tasks-create' ? 'Task' : 'Computer') + ' name must contain 1–100 printable characters');
+  if (command === 'tasks-create' && values.template && values['dry-run']) {
+    console.log(JSON.stringify({dryRun:true,employee:values.employee,...require('../src/management.cjs').templatePreview(values)},null,2));
+    return;
+  }
   if (command === 'codex') { await require('../src/native-codex.cjs').runCodex(installation, parsedArguments.nativeCodexArguments ?? []); return; }
   const ui = setupUi ?? await createUi(interactive && (!management || command === 'access-enable') && !(command === 'ssh' && !['on','off','status','list'].includes(email)));
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));

@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, '../..');
 const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'package.json', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs', 'src/command-groups.cjs', 'src/setup-account.cjs', 'src/setup-readiness.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/startup.cjs', 'src/startup-watchdog.cjs', 'src/model-connections.cjs', 'src/native-codex.cjs', 'src/native-codex-harness.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/environment.cjs', 'src/staging-directory.cjs', 'src/ui.cjs', 'src/update-channels.cjs', 'src/update-worker.cjs', 'src/updates.cjs', 'src/windows-command-shims.cjs', 'src/software-retention.cjs'];
 files.push('src/staging-host-recovery.cjs');
 files.push('src/devices.cjs', 'src/screen-control.cjs', 'src/screen-control-identity.cjs');
-const queueFiles=['src/task-placement.cjs','src/queue-import.cjs','src/chat-receipts.cjs',
+const queueFiles=['src/task-template.cjs','src/task-placement.cjs','src/queue-import.cjs','src/chat-receipts.cjs',
   'src/swarm-report.cjs','src/chat-check.cjs','src/task-workflow.cjs'];
 files.push(...queueFiles);
 files.push('src/management.cjs', 'src/setup-team.cjs', 'src/setup-repair.cjs');

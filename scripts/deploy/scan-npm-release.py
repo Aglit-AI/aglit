@@ -80,6 +80,10 @@ MEMBER_COHORTS += tuple(members | {'package/src/swarm-report.cjs', 'package/src/
                         if 'package/src/chat-receipts.cjs' in members)
 
 
+MEMBER_COHORTS += tuple(members | {'package/src/task-template.cjs'} for members in MEMBER_COHORTS
+                        if 'package/src/task-workflow.cjs' in members)
+
+
 def identity(value):
     return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns,
             value.st_ctime_ns, value.st_mode, value.st_nlink, value.st_uid, value.st_gid)

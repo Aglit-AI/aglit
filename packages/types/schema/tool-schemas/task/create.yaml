@@ -41,6 +41,14 @@ $defs:
         type: string
         minLength: 1
         description: Optional project ID or ticket to help locate the folder. Omit for discovery. Does not grant access or override a synced workspace.
+      provider:
+        type: string
+        pattern: '^[A-Za-z0-9_][A-Za-z0-9_./:-]{0,199}$'
+        description: Provider override for the default task chat.
+      chat_model:
+        type: string
+        pattern: '^[A-Za-z0-9_][A-Za-z0-9_./:-]{0,199}$'
+        description: Model override for the default task chat.
       complexity:
         type: string
         enum: [low, medium, high]

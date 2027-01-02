@@ -21,7 +21,7 @@ function bootstrapPackageManifest(name,parent) {
 function bootstrapDependencies(repository) {
   const cli=path.join(repository,'packages/cli'),normal={dependencies:cli,dependencyRoot:repository,verify:()=>{}};
   try{
-    if(['@clack/prompts','yauzl','npm'].every(name=>fs.realpathSync(bootstrapPackageManifest(name,cli)).startsWith(repository+path.sep)))return normal;
+    if(['@clack/prompts','yaml','yauzl','npm'].every(name=>fs.realpathSync(bootstrapPackageManifest(name,cli)).startsWith(repository+path.sep)))return normal;
   }catch(error){if(!['MODULE_NOT_FOUND','ERR_PACKAGE_PATH_NOT_EXPORTED'].includes(error.code))throw error;}
   const producer=toolchainPath();
   const link=path.join(repository,producer,'node_modules');
