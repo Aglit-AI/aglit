@@ -226,18 +226,24 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         await q('reason',{reason:shared?'Team at capacity':'Missing team group'});return;
       }
       const roster:any=await listManagedEmployees(ctx,true);
-      const candidates:{id:string;free:number;measured:number;score:number}[]=[];
+      const candidates:{id:string;free:number;measured:number;score:number;swapWarning:boolean}[]=[];
       for(const row of [roster.self,...roster.teammates]){
         const employee=row?.employee_id;
         if(!c.owners.includes(employee))continue;
         const group=groups.find(g=>g.scope==='employee'&&g.id===c.employeeGroup&&g.employeeId===employee);
         const cap=row.capacity,d=cap?.device;
-        if(!group||cap?.status!=='available'||cap.incomplete!==false||d?.load_status!=='nominal'||
+        // A warn-only high swap sample can persist after memory demand
+        // subsides. Never relax a block, unknown load or kernel warning.
+        const pressure=d?.resource_pressure;
+        const swapWarning=d?.load_status==='pressured' && pressure?.swapWarningOnly===true &&
+          pressure.mode==='warn' && pressure.shouldBlock===false && pressure.memoryPressureLevel==='normal' &&
+          cap.active_count===0 && d.active_provider_count===0;
+        if(!group||cap?.status!=='available'||cap.incomplete!==false||(d?.load_status!=='nominal'&&!swapWarning)||
           ![d.cpu_percent,d.memory_percent,cap.active_count,cap.queued_count,group.limit ?? 0,group.inUse].every(Number.isFinite))continue;
         const measured=Math.min(...[cap.observed_at,d.metrics_captured_at].map(t=>typeof t==='number'?t:Date.parse(t)));
         const free=Math.min(group.limit!==undefined?group.limit-group.inUse:Number.MAX_SAFE_INTEGER,d.available_provider_slots??Number.MAX_SAFE_INTEGER);
         if(!Number.isFinite(measured)||free<=0||measured>Date.now()+15000||Date.now()-measured>90000)continue;
-        candidates.push({id:employee,free,measured,score:(cap.active_count+Math.min(2,cap.queued_count))/(d.cpu_core_count||1)
+        candidates.push({id:employee,free,measured,swapWarning,score:(cap.active_count+Math.min(2,cap.queued_count))/(d.cpu_core_count||1)
           +(d.cpu_percent+d.memory_percent)/100+(group.limit?group.inUse/group.limit:0)});
       }
       // Resolve independent destinations concurrently, but serialize claims.
@@ -312,7 +318,8 @@ export async function refill(storage:Storage,allowed:()=>boolean|Promise<boolean
         // Keep single-flight ownership until every admitted send has settled.
         // Unconfirmed creates remain held for reconciliation, never retried.
         const results=await Promise.all(sends);
-        if(b.mode==='active'&&results.length&&results.every(Boolean)&&b.queued>results.length)onProgress?.();
+        if(b.mode==='active'&&results.length&&results.every(Boolean)&&
+          (b.queued>results.length||await storage.taskQueue({scope:id.scope,op:'hasQueued'})))onProgress?.();
       }
     }catch{await q('reason',{reason:'Check source session, project access, owner connectivity and group registration'});}
   }finally{busy=false;}

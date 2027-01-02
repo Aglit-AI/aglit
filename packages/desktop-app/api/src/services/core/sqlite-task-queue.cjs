@@ -33,6 +33,7 @@ module.exports = db => {
         terminal=terminal+(NEW.state='terminal')-(OLD.state='terminal')
       WHERE scope=NEW.scope AND batch=NEW.batch;
     END;`);
+  let placementTurn = 0;
   return ({scope,op,batch,before,rows,config,digest,origin,cursor=0,state,reason,n,task,owner,owners,limit,used})=>{
     const now=Date.now();
     const get=(sql,...a)=>db.prepare(sql).get(scope,...a);
@@ -43,17 +44,17 @@ module.exports = db => {
       b.canRunOne=b.mode==='paused'&&b.origin===null&&b.queued>0&&!b.dispatched&&!b.running&&!b.blocked&&!b.terminal;
       delete b.origin;delete b.config;delete b.scope;delete b.turn;return b;};
     function apply(){
+      if(op==='hasQueued')return !!get("SELECT 1 FROM tq_batches WHERE scope=? AND mode='active' AND queued>0 LIMIT 1");
       if(op==='has')return !!db.prepare("SELECT 1 FROM tq_batches WHERE mode IN ('active','once','draining') LIMIT 1").get();
       if(op==='next'){
-        // A batch with only status checks can spend a whole scheduler pass
-        // reading remote owners. Give placement one poll interval of priority.
-        // Age from the last turn so a busy queue cannot starve older checks.
-        // Keep first turns, single-step draining and pending sends unpenalized.
+        // A 30s age bonus vanishes in a backlog of hundreds of single-site
+        // batches. Reserve every fourth turn for the oldest batch of any kind.
+        // Keep explicit first dispatch and draining transitions responsive.
+        const preferPlacement = ++placementTurn % 4 !== 0;
         const b=get(`SELECT * FROM tq_batches
           WHERE scope=? AND mode IN ('active','once','draining')
-          ORDER BY turn + CASE WHEN mode='active' AND turn>0 AND queued=0
-            AND dispatched=0 AND (running>0 OR blocked>rejected)
-            THEN 30000 ELSE 0 END, turn, batch LIMIT 1`);
+          ORDER BY CASE WHEN ? AND (queued>0 OR mode!='active') THEN 0 ELSE 1 END,
+            turn, batch LIMIT 1`,Number(preferPlacement));
         if(!b)return null;
         db.prepare('UPDATE tq_batches SET turn=? WHERE scope=? AND batch=?').run(now,scope,b.batch);
         return b;
@@ -157,6 +158,9 @@ module.exports = db => {
           .sort((a,b)=>a.last-b.last||a.score-b.score);
         for(const o of ranked){
           if(o.free<=pending(o.id))continue;
+          // Capacity reports can lag a cross-batch handoff. Allow a single
+          // low-load placement on a swap warning until a fresh sample arrives.
+          if(o.swapWarning && now-o.last<90000)continue;
           const pick=fixed=>{
             // Continue after a blocked page so a long series for one file
             // cannot starve unrelated work. Fetch task text only on a hit.

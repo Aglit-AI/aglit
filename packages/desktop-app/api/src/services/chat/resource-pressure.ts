@@ -14,6 +14,7 @@ export interface ProviderDispatchResourceGuardThresholds {
 export interface ProviderDispatchResourceGuardDecision {
   mode: ProviderDispatchResourceGuardMode;
   pressured: boolean;
+  swapWarningOnly?: boolean;
   shouldAlert: boolean;
   shouldBlock: boolean;
   message: string | null;
@@ -120,6 +121,8 @@ export const evaluateProviderDispatchResourcePressure = (
   return {
     mode,
     pressured,
+    swapWarningOnly: mode === 'warn' && highSwap && memoryPressureLevel === 'normal' &&
+      !highSystemCpu && !highCpuCoreSaturation && !highRunQueue && !highMemory,
     shouldAlert,
     shouldBlock,
     message: shouldAlert
