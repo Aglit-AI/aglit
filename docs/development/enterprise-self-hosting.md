@@ -190,10 +190,10 @@ the code stops working then. Extend it by changing the date and releasing the Pu
 API. Thirty wrong codes for one review account in a day also turn it off until the
 day's window ends.
 Reviewers do not inherit company access by email domain. Before rollout, set the private
-`AGLIT_APP_REVIEW_DEVICE_IDS` binding to the UUID of one isolated demo computer.
-Empty, malformed or multiple IDs deny all devices. A current team grant and a signed-in
-human session are required. The reviewer may watch and send one opening message per
-new chat, subject to any stricter viewer role. Keep the demo guest free of other
+`AGLIT_APP_REVIEW_DEVICE_IDS` binding to comma-separated UUIDs of isolated demo computers.
+An empty list or any malformed entry denies all devices. A current team grant and a signed-in
+human session are required. Viewer and delegator restrictions still apply. Operator access
+allows desktop control and chat on the listed computers. Review access is capped at operator. Keep the demo guest free of other
 accounts, personal data, shared mounts and credentials. Set `AGLIT_APP_REVIEW_NO_DEVICE_LOGIN_EMAIL` for a reviewer with no devices.
 Keep reviewer emails configured during code rotation and until existing sessions are revoked.
 Remove team grants and revoke sessions before retiring an identity. Never put values in

@@ -1315,11 +1315,10 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
         // A computer session reaches a teammate's computer only through the signed peer policy above.
         const projectTunnel = signedPeer && projectRequest;
-        // Only the single store demo can be shared with a fresh reviewer phone.
-        // Require an independently authorized, restricted team role even for its owner.
+        // Review requires both an allowlisted device and a current team grant.
         const shared = (signedPeer || !!reviewScope) && (!ownerOnlySsh || projectTunnel) && !ownedDevice &&
           (await teamAccess.devices([deviceId])).has(deviceId) &&
-          (!reviewScope || isRestrictedTeamRole(teamAccess.role(deviceId)));
+          (!reviewScope || teamAccess.role(deviceId) === 'operator' || isRestrictedTeamRole(teamAccess.role(deviceId)));
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
         const record = await registration ?? ownedDevice ?? null;
         const device = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
@@ -1414,7 +1413,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const selectedRecord = deviceId ? [...records.entries()].find(([id]) => remoteDeviceIdsMatch(id, deviceId))?.[1] ?? null : null;
       const role = deviceId && !ownerDevices.has(deviceId) ? teamAccess.role(deviceId) : undefined;
       const restrictedTeamRole = isRestrictedTeamRole(role) ? role : undefined;
-      if (reviewScope && !restrictedTeamRole && !inputs.isDocument && !(inputs.isAuth && c.req.method === 'GET'))
+      if (reviewScope && role !== 'operator' && !restrictedTeamRole && !inputs.isDocument && !(inputs.isAuth && c.req.method === 'GET'))
         return c.json({ error: 'review_device_required' }, 403);
       // Review does not need generic tool execution, project contents or task lists.
       if (reviewScope && /^\/remote-access\/api\/(?:agents\/[^/]+\/)?(?:tools|projects|tasks)(?:\/|$)/i.test(inputs.pathname))

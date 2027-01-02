@@ -78,8 +78,9 @@ export function reviewDeviceScope(env: ReviewLoginEnv, email: string): Set<strin
   if (!isStoreReviewer(env, account)) return undefined;
   if (!activeReviewEmail(env, account) || isNoDeviceReviewLoginEmail(env, account)) return new Set();
   // A shared store credential must never become a general team browser.
-  const id = env.AGLIT_APP_REVIEW_DEVICE_IDS?.trim();
-  return new Set(id && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ? [id] : []);
+  const ids = (env.AGLIT_APP_REVIEW_DEVICE_IDS ?? '').split(',').map(id => id.trim().toLowerCase());
+  const valid = ids.every(id => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id));
+  return new Set(valid ? ids : []);
 }
 
 export const isInviteQaLoginEmail = (env: ReviewLoginEnv, email: string): boolean =>
