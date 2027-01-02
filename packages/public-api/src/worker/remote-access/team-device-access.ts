@@ -50,7 +50,9 @@ export async function authorizedDeviceRolesInTeam(env: Env, team: TeamDefinition
       throw new Error('Invalid team authorization response');
     if (!result.authorizedDeviceIds.length) continue;
     if (!isTeamRole(result.role)) throw new Error('Missing authorized team role');
-    const role = scope && result.role === 'team_admin' ? 'operator' : result.role;
+    // Only an explicit operator assignment enables input on a review desktop.
+    // An administrative membership must not implicitly activate remote control.
+    const role = scope && result.role === 'team_admin' ? 'delegator' : result.role;
     const identities = await enrolledComputerIdentities(env, result.authorizedDeviceIds);
     for (const identity of identities) if (identity && identity.ownerUserId === teamEnrollmentOwner(team, identity.deviceId)) allowed.set(identity.deviceId, role);
   }
