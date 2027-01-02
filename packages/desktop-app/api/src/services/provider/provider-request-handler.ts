@@ -3355,6 +3355,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionConfiguredWorkingDirectory: string | undefined;
       type SyncedBinding = { groupId?: unknown; teamId?: unknown; directory?: unknown };
       let syncedBinding: SyncedBinding | undefined;
+      let offlineWorld: { directory: string; connected: boolean } | undefined;
+      const checkShare = async (probe: Promise<boolean>) => {
+        if (!offlineWorld) return probe;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([probe, new Promise<boolean>(resolve => {
+            timer = setTimeout(() => resolve(false), 2500);
+          })]);
+        } finally { clearTimeout(timer); }
+      };
       let projectGitBinding: unknown;
       let sessionAglitReferenceId: string | undefined;
       let sessionConfigTaskId: string | undefined;
@@ -3427,6 +3437,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           syncedBinding = parsed.syncedProject ?? parsed.reassignedProject;
           boundSyncedProject = Boolean(syncedBinding);
           projectGitBinding = syncedBinding;
+          if (typeof syncedBinding?.groupId === 'string' && syncedBinding.directory === '') {
+            const { folderSync } = await import('../devices/folder-sync-service');
+            offlineWorld = await folderSync(storageManager).offlineWorld(employeeId, syncedBinding.groupId,
+              typeof syncedBinding.teamId === 'string' ? syncedBinding.teamId : undefined).catch(() => undefined);
+          }
           const configuredWorkingDirectory =
             (typeof parsed.workingDirectory === 'string' && parsed.workingDirectory.trim()) ||
             (typeof parsed.project === 'string' && parsed.project.trim()) ||
@@ -3441,7 +3456,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 `[ProviderInvocationRouter] Ignoring app bundle executable directory from session-config workingDirectory: ${resolvedWorkingDirectory}`
               );
             } else if (boundDriveRoot ||
-              await fs.promises.stat(resolvedWorkingDirectory).then(stat => stat.isDirectory(), () => false)) {
+              await checkShare(fs.promises.stat(resolvedWorkingDirectory).then(stat => stat.isDirectory(), () => false))) {
               sessionConfigWorkingDirectory = resolvedWorkingDirectory;
               sessionWorkingDirectoryIsExplicit = parsed.workingDirectorySource === 'user';
             }
@@ -3474,14 +3489,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const directoryRoot = directory ? path.parse(directory).root : undefined;
         const savedSubdirectory = typeof syncedBinding.directory === 'string' ? syncedBinding.directory : '';
         const missingProjectDirectory = process.platform === 'win32'
-          ? !directory || !await (await import('../devices/folder-sync-service')).hasCurrentWindowsProjectDrive(
+          ? !directory || !await checkShare((await import('../devices/folder-sync-service')).hasCurrentWindowsProjectDrive(
               storageManager, employeeId, groupId, typeof syncedBinding.teamId === 'string' ? syncedBinding.teamId : undefined,
-              directory, savedSubdirectory)
+              directory, savedSubdirectory))
           : !directory || directory === directoryRoot;
         const needsReopen = missingProjectDirectory || (mountRoot !== undefined &&
-          !await Promise.all([fs.promises.stat(mountRoot), fs.promises.stat(path.dirname(mountRoot))])
-            .then(([mount, parent]) => mount.dev !== parent.dev, () => false));
-        if (needsReopen) {
+          !await checkShare(Promise.all([fs.promises.stat(mountRoot), fs.promises.stat(path.dirname(mountRoot))])
+            .then(([mount, parent]) => mount.dev !== parent.dev, () => false)));
+        if (offlineWorld && (needsReopen || !offlineWorld.connected)) {
+          sessionConfigWorkingDirectory = offlineWorld.directory;
+          projectGitBinding = undefined;
+          syncedProjectRemountNotice = 'World is offline. Work in the local directory below.';
+        } else if (needsReopen) {
           sessionConfigWorkingDirectory = undefined;
           try {
             const { resolveReassignmentProject } = await import('../devices/task-reassignment-project');
@@ -3509,6 +3528,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
+      if (offlineWorld) {
+        syncedProjectRemountNotice = [syncedProjectRemountNotice,
+          'If the share disconnects, continue in ' + offlineWorld.directory +
+          '. Only assigned src/berkeley/visits/NAME_X_Y.js edits sync back automatically. ' +
+          'While offline leave registration to the source, defer proof and children, and report pending sync. ' +
+          'Verify registration on Dev after reconnecting before claiming completion.'
+        ].filter(Boolean).join('\n');
+      }
       if (boundSyncedProject && !sessionConfigWorkingDirectory)
         throw Error('The selected synced project directory is unavailable');
 

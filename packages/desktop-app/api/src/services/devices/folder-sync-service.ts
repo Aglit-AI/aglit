@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { OfflineWorld, worldGroup } from './offline-world';
 import { stat } from 'node:fs/promises';
 import { publishDeviceChange } from '../core/device-change-bus';
 import { AglitProjectDrive } from './aglit-project-drive.cjs';
@@ -24,6 +26,19 @@ const registry = globalThis as typeof globalThis & { [registryKey]?: Map<string,
 const KEEP_MOUNTED_INTERVAL_MS = 60_000;
 
 export class FolderSyncService {
+  private readonly offline: OfflineWorld;
+  async offlineWorld(employeeId: string, group: string, team?: string) {
+    if (group !== worldGroup || !this.keepMountedTimer) return;
+    const scope = await this.scope(employeeId, getLocalSessionDeviceId());
+    const matches = (await this.engine.records()).filter(({ scope: s, folder: f }) =>
+      s.ownerId === scope.ownerId && s.employeeId === employeeId && s.deviceId === scope.deviceId &&
+      f.enabled && f.account_group_id === group && f.team_id === team);
+    if (matches.length !== 1 || !this.mounts.supports(matches[0])) return;
+    const record = matches[0];
+    const directory = await this.offline.ready(this.mounts.binding(record));
+    const live = this.mounts.status(record);
+    return { directory, connected: !!live.directory && !live.failure };
+  }
   readonly engineVersion = 'project-smb-v3';
   readonly engine: ProjectShareRegistry;
   readonly mounts: ProjectSmbMounts;
@@ -32,6 +47,7 @@ export class FolderSyncService {
   private keepMountedTimer?: ReturnType<typeof setInterval>;
   private keepMountedRunning = false;
   constructor(private readonly storage: FileStorageManager) {
+    this.offline = new OfflineWorld(storage.userDataPath);
     this.mounts = new ProjectSmbMounts(storage.userDataPath, storage, async binding => {
       // A transport close is not permission to reopen a stale registration.
       const timer = this.keepMountedTimer;
@@ -92,6 +108,26 @@ export class FolderSyncService {
       if (!this.keepMountedTimer) return;
       await this.mounts.reconcileWindows(records, scope);
       if (!this.keepMountedTimer) return;
+      for (const record of records) {
+        const {folder,scope: s} = record;
+        if (s.ownerId !== scope.ownerId || s.deviceId !== scope.deviceId || s.employeeId !== scope.employeeId ||
+            !folder.enabled || folder.account_group_id !== worldGroup || !this.mounts.supports(record)) continue;
+        const root = this.mounts.status(record).directory;
+        if (!root) continue;
+        const key = this.mounts.binding(record);
+        const target = this.mounts.projectWriteTarget(path.join(root, 'tools', '_local', 'offline-v1', 'revision'));
+        if (target?.key !== key) continue;
+        void this.offline.refresh(key, root, async () => {
+          await this.authorize(scope);
+          const {groups} = await this.account.snapshot();
+          return !!this.keepMountedTimer && groups.some(g => g.id === worldGroup && g.team_id === folder.team_id &&
+            g.enabled && !g.deleted && g.source.device_id === folder.source?.device_id &&
+            g.source.employee_id === folder.source?.employee_id && g.source.folder_id === folder.source?.folder_id &&
+            g.source.identity_fingerprint === folder.source?.identity_fingerprint) &&
+            (await this.engine.records()).some(r => r.folder.enabled && this.mounts.binding(r) === key) &&
+            await target.ready();
+        }).catch(error => console.warn('[World offline] Refresh deferred', error.message));
+      }
       const pending = records.filter(record =>
         record.scope.ownerId === scope.ownerId && record.scope.deviceId === scope.deviceId &&
         record.scope.employeeId === scope.employeeId && record.folder.enabled &&
