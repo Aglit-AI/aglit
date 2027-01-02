@@ -15,6 +15,9 @@ type Definition = {
 type Group = Definition & { concurrencyTeamId: string; concurrencyEmployeeId?: string };
 type Receipt = Group & { permit: string; runId: string };
 const prefix = 'concurrency-permit:';
+// Allow a replied-to run one scheduler maintenance interval to reclaim its
+// permit. After that the same queued run must compete normally for capacity.
+const replyHandoffMs = 30_000;
 export const groupKey = (g: Group) => JSON.stringify([g.concurrencyTeamId, g.teamConcurrencyId,
   g.concurrencyEmployeeId, g.employeeConcurrencyId]);
 
@@ -229,7 +232,9 @@ export class TaskSlots {
       if (run && (run.state === 'starting' || run.state === 'running')) return;
       // A reply reopens the same admitted run as waiting before its next
       // claim. Keep its permit across that handoff, never for a first claim.
-      if (run && run.attempt > 0 && (run.state === 'waiting' ||
+      if (run && run.attempt > 0 && (
+          (run.state === 'waiting' && run.updatedAt <= Date.now() &&
+           Date.now() - run.updatedAt < replyHandoffMs) ||
           (run.state === 'paused' && run.waitCondition?.type === 'wait_until' &&
            (run.waitCondition.until as {type?:unknown} | undefined)?.type === 'user_reply'))) return;
       await request(this.storage, receipt, {action:'release', permit});
@@ -254,7 +259,9 @@ export class TaskSlots {
   async claim(group: Group, runId: string, start: () => ReturnType<DurableTaskRuntimeStore['claim']>) {
     await this.restore();
     if (this.claiming.has(runId) || this.releasing.has(runId) ||
-        (this.blocked.get(groupKey(group)) ?? 0) > Date.now()) return null;
+        // A full group can still admit the exact holder. Always revalidate
+        // its receipt with the server, including isolation and ownership.
+        (!this.held.has(runId) && (this.blocked.get(groupKey(group)) ?? 0) > Date.now())) return null;
     this.claiming.add(runId);
     try {
       const run = await this.runtime.get(runId);

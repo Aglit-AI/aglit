@@ -3316,6 +3316,14 @@ export class TaskExecutionService {
           run.sessionId,
           run.taskId
         );
+        // Review submissions can retain a waiting row after provider release.
+        // Claiming it increments the attempt and reserves a slot, but restart
+        // refuses disabled tasks and requeues them forever. Preserve live
+        // providers and leave the review status for an explicit continuation.
+        if (!recoveredProviderPid && task?.status === 'ready_for_review') {
+          blockedThisPass.add(run.id);
+          continue;
+        }
         if (!recoveredProviderPid && task && recoverableProviderFailure && persistedRun) {
           const retryAt = await this.getAutomaticFailureRetryAt(task, persistedRun, new Date());
           if (!retryAt || retryAt.getTime() > Date.now()) continue;
