@@ -1,18 +1,27 @@
 version: 1
 name: Agle model proxy
-# Brian builds the service and shared runtime. Agle pulls the compiled outputs over SSH.
-# Include the model pool reader in public-api and the repository build inputs.
-# Unrelated Desktop and web changes should not start another model build.
+# Include shared libraries and the reader deployed with the proxy. API worker and controller changes deploy separately.
 watch:
   - /packages/model-proxy-service
   - /packages/runtime-api
   - /packages/host-setup-shared
   - /packages/crypto
   - /packages/types
-  - /packages/public-api
+  - /packages/public-api/scripts/grant-team-model-pool.mjs
   - /packages/public-api-client
-  - /packages/pipeline-app
-  - /scripts
+  - /scripts/deploy/cloudflare-deploy-auth.cjs
+  - /scripts/deploy/native-package-manager.cjs
+  - /scripts/deploy/native-pnpm-store.cjs
+  - /scripts/deploy/native-pnpm-store.py
+  - /scripts/deploy/package-build-dependencies.cjs
+  - /scripts/deploy/package-receipt-files.cjs
+  - /scripts/deploy/package-release-version.cjs
+  - /scripts/deploy/pipeline-operator-config.cjs
+  - /scripts/deploy/with-heavy-deploy-lease.js
+  - /scripts/dev/deployer-secrets.cjs
+  - /scripts/lib/tailnet.cjs
+  - /scripts/sync
+  - /scripts/tools
   - /patches
   - /package.json
   - /pnpm-lock.yaml

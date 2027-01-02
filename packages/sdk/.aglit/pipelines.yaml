@@ -1,14 +1,27 @@
 version: 1
 name: SDK
-# Only commits that touch the SDK's own release inputs start a run (the same
-# packages scripts/build-production.js binds the build to), plus root scripts and
-# root build inputs. Add a path here when the SDK build starts reading it.
+# Match the SDK release inputs in scripts/build-production.js and its publishing tools.
 watch:
   - /packages/sdk
   - /packages/crypto
   - /packages/public-api-client
   - /packages/types
-  - /scripts
+  - /scripts/deploy/native-package-manager.cjs
+  - /scripts/deploy/native-pnpm-store.cjs
+  - /scripts/deploy/native-pnpm-store.py
+  - /scripts/deploy/npm-publication-pending.cjs
+  - /scripts/deploy/npm-publishing-client.cjs
+  - /scripts/deploy/npm-runtime-readiness.cjs
+  - /scripts/deploy/package-build-dependencies.cjs
+  - /scripts/deploy/package-receipt-files.cjs
+  - /scripts/deploy/package-release-version.cjs
+  - /scripts/deploy/pipeline-operator-config.cjs
+  - /scripts/deploy/release-privacy-policy.cjs
+  - /scripts/deploy/scan-github-release.py
+  - /scripts/deploy/scan-npm-sdk.py
+  - /scripts/deploy/with-heavy-deploy-lease.js
+  - /scripts/dev/deployer-secrets.cjs
+  - /scripts/sync
   - /patches
   - /package.json
   - /pnpm-lock.yaml

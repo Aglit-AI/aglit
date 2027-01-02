@@ -442,13 +442,23 @@ function createDevicePipelineService(options = {}) {
     if (!previous || !commitId(previous.sourceCommit)) return true;
     // Definition changes and restoration are lifecycle inputs even when watch
     // only names package content (for example a store images directory).
-    if (previous.removedSourceCommit || previous.configRevision!==current.configRevision) return true;
+    if (previous.removedSourceCommit) return true;
+    // A comment or a narrower watch list alone does not change any step.
+    // Preserve the existing behavior for new stages, approvals and commands.
+    const filterEdit = previous.configRevision !== current.configRevision;
+    if (filterEdit) {
+      if (!previous.config?.watch || !current.config.watch ||
+          JSON.stringify({...previous.config,watch:undefined}) !== JSON.stringify({...current.config,watch:undefined}) ||
+          !current.config.watch.every(entry => previous.config.watch.some(old =>
+            entry === old || entry.startsWith(old + '/')))) return true;
+    }
     if (previous.sourceCommit === current.sourceCommit) return false;
     if (!current.config.watch) return true;
     const changed=(await git(record,['diff','--name-only','-z',previous.sourceCommit,current.sourceCommit])).split('\0').filter(Boolean);
     return current.config.watch.some(input=>{
       const prefix=input.startsWith('/')?input.slice(1):path.posix.join(current.packagePath,input);
-      return changed.some(file=>file===prefix||file.startsWith(prefix+'/'));
+      return changed.some(file=>(!filterEdit || file!==current.configPath) &&
+        (file===prefix||file.startsWith(prefix+'/')));
     });
   }
   async function refresh(record, force=false, selectedCommit) {
@@ -470,7 +480,10 @@ function createDevicePipelineService(options = {}) {
       state.pipelines[current.id]={...previous,...current,
         ...(previous?.retiredSourceNamespace || previous?.removedSourceCommit ? {sourceCacheEpoch:crypto.randomUUID()} : {}),
         ...(previous?.activeRunId ? {activeRunId:previous.activeRunId,status:previous.status==='configuration-error'?'running':previous.status} : {}),
-        ...((changed||previous?.pendingSourceCommit) ? {pendingSourceCommit:commit} : {}),
+        // An unrelated push advances repository discovery but must not relabel
+        // queued work. A later relevant change still coalesces to its own SHA.
+        ...(changed || (previous?.pendingSourceCommit && previous.configRevision !== current.configRevision)
+          ? {pendingSourceCommit:commit} : {}),
         runIds:previous?.runIds || [],gates:{...Object.fromEntries(current.nodes.filter(node=>node.enabledByDefault===false).map(node=>[node.key,false])),...previous?.gates,
           // Installing an approval boundary revokes an older automatic gate,
           // including for the retained frozen candidate. Later approvals survive refresh.
@@ -679,10 +692,11 @@ function createDevicePipelineService(options = {}) {
     // platform lanes, a working run whose lane has closed lets the newest commit
     // start that lane; its other lanes wait in launch() for the older lane.
     if (value.removedSourceCommit || !value.pendingSourceCommit || value.status==='configuration-error') return;
+    const queued = value.pendingSourceCommit;
     const wait=reason=>{value.admissionWaitReason=reason;if(!value.activeRunId){value.status='waiting';value.waitReason=reason;}save();};
     const open=openRunIds(value).map(id=>{try{return getRunRecord(value.id,id);}catch{return null;}}).filter(Boolean);
     const parked=run=>openRuns.isParkedRun(value,run,{isRunPromoted,isRepairActive});
-    if(open.some(run=>run.sourceCommit===value.sourceCommit&&run.configRevision===value.configRevision&&!run.deployment&&!parked(run)))
+    if(open.some(run=>run.sourceCommit===queued&&run.configRevision===value.configRevision&&!run.deployment&&!parked(run)))
       return wait('This commit is already running; a repeated request starts after it');
     const working=open.filter(run=>!parked(run));
     if(working.length&&!freeLane(value,working)){
@@ -697,10 +711,15 @@ function createDevicePipelineService(options = {}) {
     if(!value.nodes.some(node=>!node.needs.length&&(node.manualApproval===true||(value.gates[node.key]??node.enabledByDefault)!==false)))
       return wait('All initial Pipeline stages are paused');
     if (options.admissionPolicy) {
-      const policy=await options.admissionPolicy(safePublicPipeline(value),value.pendingSourceCommit);
+      const policy=await options.admissionPolicy(safePublicPipeline(value),queued);
       if (!policy?.allowed) return wait(policy?.reason || 'Existing pipeline ownership must finish');
     }
     const record=repo(value.repositoryId), id=crypto.randomUUID();
+    // Never release an orphaned pending revision after a branch rewrite.
+    if (queued !== value.sourceCommit) {
+      try { await git(record,['merge-base','--is-ancestor',queued,value.sourceCommit]); }
+      catch { return wait('Pending revision ancestry could not be verified'); }
+    }
     const cacheDirectory=cacheRoot(value);
     const buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
     privateMkdir(path.dirname(buildDirectory));
@@ -708,16 +727,16 @@ function createDevicePipelineService(options = {}) {
     const previous=await previousCompletedRun(value);
     let sourceReuse;
     const paths=await controllerPaths(value);
-    try{sourceReuse=await prepareBuildSource(record,buildDirectory,value.sourceCommit,paths,value.id+'-source-'+value.configRevision.slice(0,8));}
+    try{sourceReuse=await prepareBuildSource(record,buildDirectory,queued,paths,value.id+'-source-'+value.configRevision.slice(0,8));}
     catch(error){if(error.nativeClosureUnconfirmed){value.preparationHold='Original source preparation custody is unconfirmed; preserve and reconcile it before admitting another source';save();}throw error;}
     delete value.lastError;delete value.waitReason;
     const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
-    if(actual!==value.sourceCommit) throw Error('Retained Pipeline source revision mismatch');
-    const scriptDefinitions=await admittedScripts(record,value.nodes,value.packagePath,value.sourceCommit);
+    if(actual!==queued) throw Error('Retained Pipeline source revision mismatch');
+    const scriptDefinitions=await admittedScripts(record,value.nodes,value.packagePath,queued);
     // An approval belongs to one candidate; never inherit a previous release grant.
     for(const node of value.nodes)if(node.manualApproval===true)value.gates[node.key]=false;
     if(value.nodes.some(node=>node.manualApproval===true))value.gateRevision=(value.gateRevision??0)+1;
-    const run={id,pipelineId:value.id,repositoryId:value.repositoryId,sourceCommit:value.sourceCommit,configRevision:value.configRevision,
+    const run={id,pipelineId:value.id,repositoryId:value.repositoryId,sourceCommit:queued,configRevision:value.configRevision,
       config:clone(value.config),nodes:clone(value.nodes),sourcePaths:clone(value.sourcePaths),packagePath:value.packagePath,packageName:value.packageName,cacheDirectory,buildDirectory,
       scriptDefinitions,previousRunId:previous?.id,cacheReuse:{source:sourceReuse,branches:{}},status:'running',createdAt:now(),startedAt:now(),commands:value.nodes.map(node=>({id:node.key,key:node.key,status:'pending',attempts:[]}))};
     if(isReleaseRehearsal(value)&&sourceReuse.layout==='reusable-v1')run.isolatedReleaseRehearsal=true;

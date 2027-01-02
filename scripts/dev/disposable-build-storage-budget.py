@@ -10,7 +10,7 @@ import shutil, stat, subprocess, sys, tempfile, time
 GIB = 1024 ** 3
 # Bump when the policy changes; device-storage-reclaim.cjs reinstalls an older
 # installed copy from Pipeline source so devices never keep a stale collector.
-VERSION = 11
+VERSION = 12
 LABEL = 'ai.aglit.disposable-build-budget'
 STATE = pathlib.Path.home() / 'Library/Application Support/Aglit Storage Budget'
 PROTECTED = {'.git', '.ssh', '.codex', '.claude', 'profiles', 'user-data', 'keychains', 'signing', 'credentials.json', 'auth.json', 'pnpm', 'native-pnpm-store', 'metadata', 'node_modules', 'store'}
@@ -32,6 +32,7 @@ PATTERNS = [
 # `uploadSymbols` sends dSYMs to App Store Connect, so the two newest archives
 # cover local rollback/re-export while older ones are regenerable from source.
 RETENTION = [
+    ('.aglit-ai/pipelines/development/*/metro-tmp/metro-cache', 0, 'idle-metro-cache'),
     # (glob relative to home, keep, family)
     ('.aglit-ai/pipelines/mobile-staging-ios/pipeline-*/*.xcarchive', 2, 'ios-run-archive'),
     ('.aglit-ai/pipelines/mobile-staging-ios/pipeline-*/export*', 2, 'ios-run-export'),
@@ -423,6 +424,57 @@ def overlaps_source_pin(candidate, pins):
     pins = (pathlib.Path(str(pin).casefold()) for pin in pins)
     return any(pin == candidate or pin in candidate.parents or candidate in pin.parents for pin in pins)
 
+# The capacity check precedes the iOS producer, so its own next-build cleanup
+# cannot run when an interrupted build is what exhausted the volume.
+IOS_HELPER_SHA = 'cb6a59c58c1b3fba97d17cbd778ee6f3f2fe13aee34cb11dd947df49b4f1a9dc'
+
+
+def ios_pressure(report, apply, pins):
+    cache = pathlib.Path.home() / '.aglit-ai/pipelines/mobile-native-ios'
+    if not cache.is_dir() or report['before']['freeBytes'] >= 25_000_000_000:
+        return
+    try:
+        helper = STATE / 'release-native-inputs.py'
+        if helper.resolve() != helper or helper.stat().st_uid != os.getuid():
+            raise Deferred('native-helper-unavailable')
+        data = helper.read_bytes()
+        if hashlib.sha256(data).hexdigest() != IOS_HELPER_SHA:
+            raise Deferred('native-helper-changed')
+        producer = {'__name__': 'storage_native_inputs', '__file__': str(helper)}
+        exec(compile(data, str(helper), 'exec'), producer)
+        cohorts = cache / 'cohorts'
+        for p in [cache, cohorts, cache / 'build.lock', cache / 'owner.json']:
+            if p.resolve() != p or p.stat().st_uid != os.getuid():
+                raise Deferred('native-cache-owner')
+        if json.loads((cache / 'owner.json').read_text()) != {'owner': producer['OWNER']}:
+            raise Deferred('native-cache-owner')
+        with (cache / 'build.lock').open('r+') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for p in sorted(cohorts.iterdir())[:12]:
+                if (not re.fullmatch('[0-9a-f]{64}', p.name) or p.resolve() != p or
+                        (p / 'manifest.json').exists() or (p / 'manifest.json').is_symlink() or
+                        (p / 'owner.json').is_symlink() or (p / 'consumers').is_symlink() or
+                        ((p / 'consumers').exists() and any((p / 'consumers').iterdir())) or
+                        overlaps_source_pin(p, pins) or not producer['closed_incomplete_cohort'](p)):
+                    continue
+                if time.time() - max(x.lstat().st_mtime for x in [p, *p.glob('*.process.json')]) < QUIET_SECONDS:
+                    continue
+                size = du_bytes(p)
+                references, _ = native_references()
+                if str(p) in references or not producer['closed_incomplete_cohort'](p):
+                    continue
+                if apply:
+                    report['intent'] = str(p)
+                    persist(report)
+                    producer['retire_closed_incomplete_cohort'](p)
+                    report.pop('intent', None)
+                report['results'].append({'family': 'closed-incomplete-ios', 'path': str(p),
+                                          'estimatedBytes': size, 'state': 'removed' if apply else 'would-remove'})
+                break
+    except (OSError, ValueError, RuntimeError, Deferred, subprocess.SubprocessError) as error:
+        report['iosDeferred'] = type(error).__name__
+
+
 def collect(apply, pressure=False):
     if sys.platform != "darwin":
         raise Deferred("native-platform-unavailable")
@@ -439,6 +491,7 @@ def collect(apply, pressure=False):
                   'poolLimitBytes': pool_limit, 'results': [], 'retained': []}
         if before['freeBytes'] < NEAR_FLOOR_BYTES:
             pressure = report['pressure'] = True
+        ios_pressure(report, apply, pins)
         paths, retained = candidates(time.monotonic() + 60, pressure)
         unpinned = []
         for row in paths:
@@ -472,7 +525,9 @@ def collect(apply, pressure=False):
                     raise Deferred('cache-writer-active')
                 scope = p
                 generated_root = pathlib.Path.home() / '.aglit-ai/pipelines'
-                if row.get('family') == 'native-package-payload':
+                if row.get('family') == 'idle-metro-cache':
+                    scope = p.parent.parent
+                elif row.get('family') == 'native-package-payload':
                     # One package's own github-build-<id> folder: a build or upload
                     # of the current package must not hold every superseded one.
                     scope = p.parent
@@ -545,6 +600,11 @@ def install():
     dest = STATE / 'storage-budget.py'
     source = pathlib.Path(__file__).resolve()
     if source != dest:
+        helper = source.parents[1] / 'mobile/release-native-inputs.py'
+        if helper.is_file() and hashlib.sha256(helper.read_bytes()).hexdigest() == IOS_HELPER_SHA:
+            with tempfile.NamedTemporaryFile(dir=STATE, delete=False) as staged:
+                staged.write(helper.read_bytes())
+            os.replace(staged.name, STATE / 'release-native-inputs.py')
         shutil.copy2(source, dest)
     python = sys.executable
     uid = os.getuid()

@@ -1,23 +1,47 @@
 version: 1
 name: Mobile
-# Only commits that touch what the phone app is built from start a run: this
-# package, the workspace packages Metro bundles (metro.config.js watchFolders),
-# the store listing images, root scripts and root build inputs. Docs, the website
-# and Desktop no longer cost an iOS and Android build per commit. Add a path here
-# when the Mobile build starts reading it.
+# Watch the installed client, Metro dependencies and mobile tooling. Desktop release manifests and unrelated controller edits do not ship on phones.
 watch:
   - /packages/mobile-app
   - /packages/crypto
   - /packages/desktop-app/shared
   - /packages/host-setup-shared
-  - /packages/pipeline-app
+  - /packages/pipeline-app/src/pipeline-agent-candidate.cjs
   - /packages/public-api-client
   - /packages/runtime-api
   - /packages/store-screenshots
   - /packages/types
-  - /ee/packages
+  - /ee/packages/team-mobile
   - /assets
-  - /scripts
+  - /scripts/codex
+  - /scripts/deploy/build-stage.cjs
+  - /scripts/deploy/ios-cli-cloud-scope.cjs
+  - /scripts/deploy/ios-compiled-resources.cjs
+  - /scripts/deploy/ios-signing-keychain.cjs
+  - /scripts/deploy/mobile-dependency-scope.cjs
+  - /scripts/deploy/mobile-dependency-transition.py
+  - /scripts/deploy/mobile-release-version.cjs
+  - /scripts/deploy/mobile-version-allocation.cjs
+  - /scripts/deploy/native-package-manager.cjs
+  - /scripts/deploy/native-pnpm-store.cjs
+  - /scripts/deploy/native-pnpm-store.py
+  - /scripts/deploy/package-build-dependencies.cjs
+  - /scripts/deploy/package-output-native-custody.py
+  - /scripts/deploy/package-receipt-files.cjs
+  - /scripts/deploy/package-release-version.cjs
+  - /scripts/deploy/pipeline-operator-config.cjs
+  - /scripts/deploy/pipeline-release-authorize.cjs
+  - /scripts/deploy/public_android_runtime_provenance.py
+  - /scripts/deploy/retained-ios-release.cjs
+  - /scripts/deploy/with-heavy-deploy-lease.js
+  - /scripts/dev/deployer-file-secrets.cjs
+  - /scripts/dev/deployer-secrets.cjs
+  - /scripts/dev/google-service-account.cjs
+  - /scripts/dev/low-resource-run.js
+  - /scripts/dev/private-dev-origins.cjs
+  - /scripts/dev/process-owner-watchdog.js
+  - /scripts/mobile
+  - /scripts/sync
   - /patches
   - /package.json
   - /pnpm-lock.yaml
